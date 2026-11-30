@@ -29,6 +29,8 @@ from privacy import Anonymiser
 from gestures import GESTURE_TRIGGERS, Gestures, Hand
 from triggers import Triggers
 from warp import WarpField, distort, reshape_face
+from gaze import EyeContact
+from faceswap import FaceSwap
 
 
 @dataclass
@@ -51,6 +53,9 @@ class Settings:
     eye_size: float = 0.0
     nose_slim: float = 0.0
     chin_slim: float = 0.0
+    eye_contact: float = 0.0
+    face_swap: bool = False
+    face_swap_source: str = ""
     lip_color: str = "none"
     lip_strength: float = 0.6
     blush: float = 0.0
@@ -99,20 +104,22 @@ class Settings:
     keystone: str = ""
     hold: str = "off"
     hold_text: str = ""
+    # Changes when the eye contact calibration is asked for.
+    eye_contact_calibrate: str = ""
     # False while the control center's window is closed.
     preview: bool = True
 
 
 _UNIT_FIELDS = ("look_strength", "grain", "vignette", "glow", "smoothing", "slimming", "eye_brighten",
-                "eye_size", "nose_slim", "chin_slim", "lip_strength", "blush", "teeth", "distortion_strength",
+                "eye_size", "nose_slim", "chin_slim", "eye_contact", "lip_strength", "blush", "teeth", "distortion_strength",
                 "mask_strength", "blur", "lut_strength", "anonymise_amount", "storm_sensitivity", "auto_enhance", "autoframe", "badge_size", "badge_opacity",
                 "badge_margin", "light_key", "light_fill", "light_rim", "light_dim")
 _SIGNED_FIELDS = ("skin_tone", "light_x", "light_y", "light_warmth")
 _NAME_FIELDS = ("background", "background_path", "look", "eye_color", "lip_color", "distortion", "mask",
                 "light_rim_color", "question_color", "star_color", "lut", "anonymise", "anonymise_style", "badge_name", "badge_title",
                 "badge_font", "badge_position", "badge_style", "badge_layout", "badge_accent",
-                "logo", "keystone", "hold", "hold_text")
-_FLAG_FIELDS = ("autoframe_on", "badge", "mirror", "flip", "badge_caps")
+                "logo", "keystone", "hold", "hold_text", "eye_contact_calibrate", "face_swap_source")
+_FLAG_FIELDS = ("autoframe_on", "badge", "mirror", "flip", "badge_caps", "face_swap")
 _LIST_FIELDS = ("stickers", "triggers")
 
 
@@ -316,10 +323,13 @@ class TrackedFace:
 
 
 class Effects:
-    def __init__(self, width: int, height: int, models: VisionModels):
+    def __init__(self, width: int, height: int, models: VisionModels, eye_calibration: Path | None = None,
+                 neural_dir: Path | None = None):
         self.width = width
         self.height = height
         self.models = models
+        self.eye_contact = EyeContact(eye_calibration)
+        self.face_swap = FaceSwap(neural_dir, models.model_dir / "face_landmarker.task")
         self.last_mask: np.ndarray | None = None
         self.background_path = ""
         self.background_image: np.ndarray | None = None
@@ -421,6 +431,8 @@ class Effects:
                    or settings.blush > 0.01 or settings.teeth > 0.01)
         reshape = (settings.slimming > 0.01 or settings.nose_slim > 0.01 or settings.eye_size > 0.01
                    or settings.chin_slim > 0.01)
+        eye_contact = settings.eye_contact > 0.01
+        self.eye_contact.calibrate_on_change(settings.eye_contact_calibrate)
         distortion = settings.distortion != "none" and settings.distortion_strength > 0.01
         paint = settings.mask != "none" and settings.mask_strength > 0.01
         lit = (settings.light_key > 0.01 or settings.light_fill > 0.01
@@ -428,7 +440,7 @@ class Effects:
         # Lights use the person mask so they fall on you, not on the wall behind.
         needs_mask = settings.background != "off" or lit
         hidden = settings.anonymise in ("eyes", "face")
-        needs_face = bool(retouch or reshape or distortion or paint or settings.stickers or settings.triggers
+        needs_face = bool(retouch or reshape or eye_contact or settings.face_swap or distortion or paint or settings.stickers or settings.triggers
                           or hidden or settings.autoframe_on or settings.auto_enhance > 0.01
                           or settings.light_key > 0.01 or settings.light_fill > 0.01)
 
@@ -447,6 +459,10 @@ class Effects:
             self.face_box = (float(low[0]), float(low[1]), float(high[0]), float(high[1]))
         else:
             self.face_box = None
+
+        # 0. A swapped face comes first, so everything else applies to it. Only
+        # the largest face: each one costs a full run of the model.
+        self.face_swap.apply(frame, faces[0] if faces else None, settings.face_swap, settings.face_swap_source)
 
         # 1. Paint on the untouched faces so makeup follows any later reshaping.
         for face in faces:
@@ -467,7 +483,12 @@ class Effects:
 
         # 2. Reshape: beauty tweaks and funny distortions share one resample.
         self.field.reset()
-        if faces and (reshape or distortion):
+        if not (faces and eye_contact):
+            self.eye_contact.reset()
+        if faces and (reshape or distortion or eye_contact):
+            if eye_contact:
+                # Only the largest face: one calibration cannot fit several people.
+                self.eye_contact.apply(self.field, faces[0], settings.eye_contact, dt)
             for face in faces:
                 reshape_face(self.field, face, settings.slimming, settings.nose_slim, settings.eye_size,
                              settings.chin_slim)
@@ -600,12 +621,12 @@ class PreviewStream:
         self.pipe.write(memoryview(np.ascontiguousarray(rgb)).cast("B"))
 
 
-def write_status(path: Path, fps: float, frame_ms: float, face_found: bool | None) -> None:
+def write_status(path: Path, fps: float, frame_ms: float, face_found: bool | None, swap: str = "off") -> None:
     """Publish worker health for the control center; best effort."""
     face = "none" if face_found is None else ("yes" if face_found else "no")
     try:
         temporary = path.with_name(path.name + ".tmp")
-        temporary.write_text(f"fps={fps:.1f}\nframe_ms={frame_ms:.1f}\nface={face}\n", encoding="utf-8")
+        temporary.write_text(f"fps={fps:.1f}\nframe_ms={frame_ms:.1f}\nface={face}\nswap={swap}\n", encoding="utf-8")
         os.replace(temporary, path)
     except OSError:
         pass
@@ -635,6 +656,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--status", type=Path)
     parser.add_argument("--model-dir", required=True, type=Path)
+    parser.add_argument("--neural-dir", type=Path, help="optional runtime for the face swap")
     parser.add_argument("--width", required=True, type=int)
     parser.add_argument("--height", required=True, type=int)
     parser.add_argument("--fps", default=30, type=int)
@@ -645,7 +667,7 @@ def main() -> int:
     args = parse_args()
     preview = PreviewStream() if args.preview else None
     models = VisionModels(args.model_dir)
-    effects = Effects(args.width, args.height, models)
+    effects = Effects(args.width, args.height, models, args.config.with_name("eye_contact.conf"), args.neural_dir)
     config = ConfigFile(args.config)
     capture = open_capture(args.input, args.width, args.height, args.fps)
     start = time.monotonic()
@@ -680,7 +702,7 @@ def main() -> int:
             window_busy += now - began
             if args.status is not None and now - window_start >= 1.0:
                 write_status(args.status, window_frames / (now - window_start),
-                             1000.0 * window_busy / window_frames, effects.face_found)
+                             1000.0 * window_busy / window_frames, effects.face_found, effects.face_swap.state)
                 window_start, window_frames, window_busy = now, 0, 0.0
             next_frame_at += 1.0 / args.fps
             time.sleep(max(0.0, next_frame_at - time.monotonic()))
@@ -691,6 +713,7 @@ def main() -> int:
         capture.release()
         if sink is not None:
             sink.close()
+        effects.face_swap.close()
         models.close()
 
 

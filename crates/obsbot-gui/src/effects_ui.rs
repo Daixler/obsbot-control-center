@@ -8,10 +8,11 @@ use crate::effects::{
     STICKERS, STORM, TRIGGERS,
 };
 use crate::effects::{
-    BadgeDesign, Broadcast, Session, BADGE_COLORS, BADGE_LAYOUTS, BADGE_STYLES, MAX_FACES,
+    BadgeDesign, Broadcast, Session, Swap, BADGE_COLORS, BADGE_LAYOUTS, BADGE_STYLES, MAX_FACES,
 };
 use crate::fonts::FontList;
 use crate::luts::LutLibrary;
+use crate::paths;
 use crate::picker::FilePicker;
 use crate::preview::Preview;
 use crate::profiles::{ProfileStore, MAX_NAME_CHARS, NEUTRAL, SHORTCUTS};
@@ -58,6 +59,8 @@ pub fn show(
     let session = &mut effects.session;
     let backdrops = &mut effects.backdrops;
     let fonts = &mut effects.fonts;
+    let swap_picker = &mut effects.swap_picker;
+    let swap = effects.status.map_or(Swap::Off, |status| status.swap);
     let group = *tab;
     let mut reset = false;
     let resettable = settings.count(group) > 0;
@@ -73,9 +76,9 @@ pub fn show(
         |ui| match group {
             Group::Looks => looks_tab(ui, settings, luts),
             Group::Lights => lights_tab(ui, settings),
-            Group::Beauty => beauty_tab(ui, settings),
+            Group::Beauty => beauty_tab(ui, settings, session),
             Group::Stickers => stickers_tab(ui, settings),
-            Group::Funny => funny_tab(ui, settings),
+            Group::Funny => funny_tab(ui, settings, swap_picker, swap),
             Group::Magic => magic_tab(ui, settings),
             Group::Paint => paint_tab(ui, settings),
             Group::Backdrop => scene_tab(ui, settings, session, backdrops, fonts),
@@ -602,7 +605,7 @@ fn lights_tab(ui: &mut Ui, settings: &mut EffectSettings) {
     );
 }
 
-fn beauty_tab(ui: &mut Ui, settings: &mut EffectSettings) {
+fn beauty_tab(ui: &mut Ui, settings: &mut EffectSettings, session: &mut Session) {
     ui.horizontal(|ui| {
         ui.label(RichText::new("QUICK START").size(9.0).color(TEXT_MUTED));
         if ui
@@ -633,6 +636,30 @@ fn beauty_tab(ui: &mut Ui, settings: &mut EffectSettings) {
     amount(ui, "Bigger eyes", &mut settings.eye_size, 0.0..=1.0, 0.0);
 
     caption(ui, "Eyes");
+    amount(ui, "Eye contact", &mut settings.eye_contact, 0.0..=1.0, 0.0);
+    if settings.eye_contact > 0.01 {
+        ui.horizontal(|ui| {
+            if ui
+                .button("Calibrate")
+                .on_hover_text("Look straight into the camera, then click")
+                .clicked()
+            {
+                session.eye_calibration = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(1, |since| since.as_millis() as u64);
+            }
+            ui.label(
+                RichText::new("while looking into the camera")
+                    .size(11.0)
+                    .color(TEXT_MUTED),
+            );
+        });
+        hint(
+            ui,
+            "Turns your eyes to the camera while you look at the screen. \
+             It lets go when you look far away or turn your head.",
+        );
+    }
     amount(ui, "Brighten", &mut settings.eye_brighten, 0.0..=1.0, 0.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
@@ -691,7 +718,7 @@ fn pick_one(ui: &mut Ui, choices: &[Choice], columns: usize, selected: &mut usiz
     });
 }
 
-fn funny_tab(ui: &mut Ui, settings: &mut EffectSettings) {
+fn funny_tab(ui: &mut Ui, settings: &mut EffectSettings, swap_picker: &mut FilePicker, swap: Swap) {
     hint(ui, "Bend your face out of shape.");
     pick_one(ui, &DISTORTIONS, 3, &mut settings.distortion);
     if settings.distortion != 0 {
@@ -703,6 +730,81 @@ fn funny_tab(ui: &mut Ui, settings: &mut EffectSettings) {
             0.6,
         );
     }
+
+    caption(ui, "Face swap");
+    if paths::neural_dir().is_none() {
+        settings.face_swap = false;
+        hint(
+            ui,
+            "Wear the face from a photo. Needs an optional download of several gigabytes \
+             and an NVIDIA or AMD graphics card:",
+        );
+        message(
+            ui,
+            "bash scripts/setup-face-swap.sh --accept-model-license",
+            TEXT_MUTED,
+        );
+        return;
+    }
+    if let Some(picked) = swap_picker.take() {
+        settings.face_swap_source = picked.display().to_string();
+        settings.face_swap = true;
+    }
+    switch_row(ui, "Wear the face from a photo", &mut settings.face_swap);
+    let source = settings.face_swap_source.trim();
+    ui.horizontal(|ui| {
+        if FilePicker::available() {
+            let busy = swap_picker.busy();
+            let label = if busy {
+                "Choosing…"
+            } else {
+                "Choose photo…"
+            };
+            if ui.add_enabled(!busy, egui::Button::new(label)).clicked() {
+                swap_picker.open(
+                    "Choose a photo with one clearly visible face",
+                    "Pictures",
+                    &["*.jpg", "*.jpeg", "*.png", "*.JPG", "*.PNG"],
+                );
+            }
+        }
+        let name = Path::new(source)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+        ui.label(
+            RichText::new(name.as_deref().unwrap_or("No photo chosen"))
+                .size(11.0)
+                .color(TEXT_MUTED),
+        );
+    });
+    if !FilePicker::available() {
+        ui.add(
+            egui::TextEdit::singleline(&mut settings.face_swap_source)
+                .hint_text("Path of a photo")
+                .desired_width(f32::INFINITY),
+        );
+    }
+    if settings.face_swap {
+        match swap {
+            Swap::Loading => hint(ui, "Loading the face model…"),
+            Swap::NoPhoto if settings.face_swap_source.trim().is_empty() => {
+                message(ui, "Choose a photo to take the face from.", WARNING)
+            }
+            Swap::NoPhoto => message(ui, "No face was found in that photo.", WARNING),
+            Swap::Failed => message(
+                ui,
+                "The face model could not run on this graphics card. \
+                 Switch effects off and on to try again.",
+                WARNING,
+            ),
+            Swap::Missing | Swap::Off | Swap::Ready => {}
+        }
+    }
+    hint(
+        ui,
+        "Only use faces you have the right to use. The model is licensed for \
+         non-commercial use.",
+    );
 }
 
 fn paint_tab(ui: &mut Ui, settings: &mut EffectSettings) {

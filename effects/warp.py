@@ -62,6 +62,35 @@ class WarpField:
         self.dx[region] -= dx * weight
         self.dy[region] -= dy * weight
 
+    def push_within(self, source: np.ndarray, target: np.ndarray, core: float, outline: np.ndarray) -> None:
+        """Move the disc of radius `core` at `source` to `target`, undistorted.
+
+        Its surroundings stretch to follow, but nothing outside `outline` (a
+        polygon) moves at all.
+        """
+        travel = float(np.linalg.norm(target - source))
+        # Wide enough that the stretched surroundings never fold over.
+        radius = core + max(core * 1.5, travel * 2.5)
+        found = self._region(target, radius)
+        if found is None:
+            return
+        region, gx, gy, _ = found
+        distance = np.sqrt(gx * gx + gy * gy)
+        fall = np.clip((radius - distance) / (radius - core), 0.0, 1.0)
+        weight = fall * fall * (3.0 - 2.0 * fall)
+        rows, columns = region
+        inside = np.zeros(weight.shape, np.float32)
+        corner = np.array([columns.start, rows.start], np.float32)
+        cv2.fillPoly(inside, [np.round((outline - corner) * 16.0).astype(np.int32)], 1.0,
+                     lineType=cv2.LINE_AA, shift=4)
+        soften = max(3, int(core * 0.5) | 1)
+        # Blurring puts the outline itself at one half; shift that to zero so
+        # the edge of the polygon stays exactly where it is.
+        weight = weight * np.clip(cv2.GaussianBlur(inside, (soften, soften), 0) * 2.0 - 1.0, 0.0, 1.0)
+        dx, dy = target - source
+        self.dx[region] -= dx * weight
+        self.dy[region] -= dy * weight
+
     def bulge(self, center: np.ndarray, radius: float, strength: float) -> None:
         """Magnify (strength > 0) or pinch (strength < 0) around `center`."""
         found = self._region(center, radius)

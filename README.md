@@ -71,9 +71,9 @@ elsewhere, select **OBSBOT Virtual Camera** in the receiving application.
 | --- | --- |
 | **Looks** | Eleven colour grades (Golden, Arctic, Pop, Vintage, Cinema, Sunset, Dream, Neon, Mono, Noir, Sepia) with an intensity slider; eight bundled LUTs and your own imported `.cube` LUTs; plus film grain, vignette and glow |
 | **Lights** | **Auto-correct** for dim rooms and colour casts, and virtual studio lighting: a key light you aim by dragging a lamp around your head (brightness and warmth), fill light, a coloured rim light and background dimming; presets for Studio, Soft, Dramatic, Spotlight, Golden, Neon and Night |
-| **Beauty** | Skin smoothing and warmth, blush, face, nose and chin slimming, bigger and brighter eyes, eye colour, lip colour, teeth whitening; *Natural* and *Glam* presets |
+| **Beauty** | Skin smoothing and warmth, blush, face, nose and chin slimming, bigger and brighter eyes, eye contact (turns your eyes to the camera while you look at the screen), eye colour, lip colour, teeth whitening; *Natural* and *Glam* presets |
 | **Stickers** | Shades, heart glasses, puppy, kitty, bunny, moustache, crown, party hat, top hat, halo, horns and a red nose — combine freely, they follow your head |
-| **Funny** | Big head, tiny face, bug eyes, alien, big mouth, big nose, chipmunk cheeks and swirl |
+| **Funny** | Big head, tiny face, bug eyes, alien, big mouth, big nose, chipmunk cheeks and swirl; *Face swap* wears the face from a photo (optional GPU runtime, see [Installing](#installing)) |
 | **Magic** | Effects set off by your expression: smile for hearts, open your mouth for a rainbow, raise your eyebrows for jiggling question marks, blow a kiss for flying hearts, look concerned for a thundercloud with rain and lightning (with a sensitivity slider), clap for rising clapping hands, raise your index finger for a light bulb and an explosion of stars, shake your fist for fireworks |
 | **Paint** | Face paint that keeps your natural shading: hero mask, anon mask, clown, skull, zombie, gold and freckles; plus an anonymiser that pixelates, blurs or blacks out your eyes or whole face |
 | **Scene** | Background blur or a picture from a thumbnail library (six bundled, add your own); **auto-framing** that keeps you centred; how many people to follow (1–4); mirror and flip; a **name badge** with name and title, whose design you control (five styles, title below or on one line, six positions, size, edge distance, colour, panel opacity, any installed font, bold and capitals); a corner **logo** |
@@ -205,6 +205,19 @@ DIR` installs elsewhere, `--skip-runtime` leaves the runtime alone,
 `--skip-virtual-camera` leaves the system untouched, and `--uninstall` removes
 everything, including the virtual camera, except your settings. `obsbot-control-center --paths` shows which
 runtime the app found. There are no distribution packages yet.
+
+**Face swap** needs a second, optional runtime that the installer leaves out
+because of its size: PyTorch for your graphics card (NVIDIA or AMD; up to
+about 18 GB on disk for AMD) and two model files.
+
+```sh
+bash scripts/setup-face-swap.sh --accept-model-license   # --remove deletes it
+```
+
+The models come from the InsightFace project and are licensed for
+non-commercial research use only; the flag confirms you have read that. Only
+swap in faces you have the right to use. On a Radeon RX 6700 XT the swap adds
+about 30 ms per frame. Without a supported graphics card it does not run.
 
 ## CLI usage
 

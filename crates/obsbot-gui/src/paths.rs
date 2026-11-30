@@ -64,6 +64,16 @@ pub fn has_hand_model() -> bool {
     models_dir().is_some_and(|dir| dir.join("hand_landmarker.task").is_file())
 }
 
+/// The optional runtime for the face swap (`scripts/setup-face-swap.sh`), if
+/// it is installed completely.
+pub fn neural_dir() -> Option<PathBuf> {
+    let dir = data_dir().join("neural");
+    let complete = dir.join("venv/bin/python").is_file()
+        && dir.join("models/inswapper_128.onnx").is_file()
+        && dir.join("models/w600k_r50.onnx").is_file();
+    complete.then_some(dir)
+}
+
 /// A bundled resource folder (`luts`, `backgrounds`); may not exist.
 pub fn bundled(name: &str) -> PathBuf {
     effects_dir()

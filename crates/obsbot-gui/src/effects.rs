@@ -701,6 +701,7 @@ pub enum Active {
     Beauty,
     Sticker(usize),
     Distortion,
+    FaceSwap,
     Paint,
     Anonymise,
     Trigger(usize),
@@ -760,6 +761,8 @@ pub struct EffectSettings {
     pub eye_size: f32,
     pub nose_slim: f32,
     pub chin_slim: f32,
+    /// How strongly the eyes are turned towards the camera.
+    pub eye_contact: f32,
     pub lip_color: usize,
     pub lip_strength: f32,
     pub blush: f32,
@@ -767,6 +770,10 @@ pub struct EffectSettings {
     pub stickers: [bool; STICKERS.len()],
     pub distortion: usize,
     pub distortion_strength: f32,
+    /// Redraw the face with the identity from `face_swap_source`.
+    pub face_swap: bool,
+    /// Path of the photo whose face is swapped in.
+    pub face_swap_source: String,
     pub paint: usize,
     pub paint_strength: f32,
     pub anonymise: usize,
@@ -821,6 +828,7 @@ impl Default for EffectSettings {
             eye_size: 0.0,
             nose_slim: 0.0,
             chin_slim: 0.0,
+            eye_contact: 0.0,
             lip_color: 0,
             lip_strength: 0.6,
             blush: 0.0,
@@ -828,6 +836,8 @@ impl Default for EffectSettings {
             stickers: [false; STICKERS.len()],
             distortion: 0,
             distortion_strength: 0.6,
+            face_swap: false,
+            face_swap_source: String::new(),
             paint: 0,
             paint_strength: 1.0,
             anonymise: 0,
@@ -891,6 +901,7 @@ impl EffectSettings {
         put("eye_size", &self.eye_size);
         put("nose_slim", &self.nose_slim);
         put("chin_slim", &self.chin_slim);
+        put("eye_contact", &self.eye_contact);
         put("lip_color", &LIP_COLORS[self.lip_color].key);
         put("lip_strength", &self.lip_strength);
         put("blush", &self.blush);
@@ -898,6 +909,8 @@ impl EffectSettings {
         put("stickers", &join_enabled(&STICKERS, &self.stickers));
         put("distortion", &DISTORTIONS[self.distortion].key);
         put("distortion_strength", &self.distortion_strength);
+        put("face_swap", &self.face_swap);
+        put("face_swap_source", &one_line(&self.face_swap_source));
         put("mask", &PAINTS[self.paint].key);
         put("mask_strength", &self.paint_strength);
         put("anonymise", &ANONYMISE[self.anonymise].key);
@@ -990,6 +1003,7 @@ impl EffectSettings {
             eye_size: unit("eye_size", 0.0),
             nose_slim: unit("nose_slim", 0.0),
             chin_slim: unit("chin_slim", 0.0),
+            eye_contact: unit("eye_contact", 0.0),
             lip_color: index("lip_color", &LIP_COLORS.each_ref().map(|t| t.key)),
             lip_strength: unit("lip_strength", defaults.lip_strength),
             blush: unit("blush", 0.0),
@@ -997,6 +1011,11 @@ impl EffectSettings {
             stickers: defaults.stickers,
             distortion: index("distortion", &DISTORTIONS.each_ref().map(|c| c.key)),
             distortion_strength: unit("distortion_strength", defaults.distortion_strength),
+            face_swap: flag(&values, "face_swap", false),
+            face_swap_source: values
+                .get("face_swap_source")
+                .map(|value| (*value).to_owned())
+                .unwrap_or_default(),
             paint: index("mask", &PAINTS.each_ref().map(|c| c.key)),
             paint_strength: unit("mask_strength", defaults.paint_strength),
             anonymise: index("anonymise", &ANONYMISE.each_ref().map(|c| c.key)),
@@ -1076,6 +1095,7 @@ impl EffectSettings {
             || self.eye_size > ON
             || self.nose_slim > ON
             || self.chin_slim > ON
+            || self.eye_contact > ON
             || (self.lip_color != 0 && self.lip_strength > ON)
             || self.blush > ON
             || self.teeth > ON
@@ -1120,6 +1140,9 @@ impl EffectSettings {
                 Active::Distortion,
                 DISTORTIONS[self.distortion].label.to_owned(),
             ));
+        }
+        if self.face_swap {
+            list.push((Active::FaceSwap, "Face swap".to_owned()));
         }
         if self.paint != 0 && self.paint_strength > ON {
             list.push((Active::Paint, format!("{} paint", PAINTS[self.paint].label)));
@@ -1196,6 +1219,7 @@ impl EffectSettings {
                 self.eye_size = 0.0;
                 self.nose_slim = 0.0;
                 self.chin_slim = 0.0;
+                self.eye_contact = 0.0;
                 self.lip_color = 0;
                 self.lip_strength = defaults.lip_strength;
                 self.blush = 0.0;
@@ -1203,6 +1227,7 @@ impl EffectSettings {
             }
             Active::Sticker(index) => self.stickers[index] = false,
             Active::Distortion => self.distortion = 0,
+            Active::FaceSwap => self.face_swap = false,
             Active::Paint => self.paint = 0,
             Active::Anonymise => self.anonymise = 0,
             Active::Trigger(index) => self.triggers[index] = false,
@@ -1288,7 +1313,7 @@ fn group_of(active: Active) -> Group {
         Active::AutoCorrect | Active::Lights => Group::Lights,
         Active::Beauty => Group::Beauty,
         Active::Sticker(_) => Group::Stickers,
-        Active::Distortion => Group::Funny,
+        Active::Distortion | Active::FaceSwap => Group::Funny,
         Active::Trigger(_) => Group::Magic,
         Active::Paint | Active::Anonymise => Group::Paint,
         Active::Backdrop | Active::AutoFrame | Active::Badge | Active::Logo => Group::Backdrop,
@@ -1301,6 +1326,21 @@ pub struct WorkerStatus {
     pub fps: f32,
     /// `None` when no enabled effect is looking for a face.
     pub face: Option<bool>,
+    pub swap: Swap,
+}
+
+/// What the worker reports about the face swap.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Swap {
+    #[default]
+    Off,
+    /// The optional runtime is not installed.
+    Missing,
+    Loading,
+    /// No face was found in the chosen photo, or none is chosen.
+    NoPhoto,
+    Ready,
+    Failed,
 }
 
 impl WorkerStatus {
@@ -1312,6 +1352,14 @@ impl WorkerStatus {
                 "yes" => Some(true),
                 "no" => Some(false),
                 _ => None,
+            },
+            swap: match values.get("swap").copied() {
+                Some("missing") => Swap::Missing,
+                Some("loading") => Swap::Loading,
+                Some("no-photo") => Swap::NoPhoto,
+                Some("ready") => Swap::Ready,
+                Some("failed") => Swap::Failed,
+                _ => Swap::Off,
             },
         })
     }
@@ -1333,6 +1381,8 @@ pub struct Session {
     pub adjusting: bool,
     pub hold: Hold,
     pub hold_text: String,
+    /// Changed to ask the worker to measure where the eyes rest on the lens.
+    pub eye_calibration: u64,
     pub badge_name: String,
     pub badge_title: String,
     pub badge_design: BadgeDesign,
@@ -1351,6 +1401,7 @@ impl Session {
             adjusting: false,
             hold: Hold::Off,
             hold_text: text("hold_text", "Be right back"),
+            eye_calibration: 0,
             badge_name: text("badge_name", ""),
             badge_title: text("badge_title", ""),
             badge_design: BadgeDesign::from_values(values),
@@ -1433,6 +1484,8 @@ pub struct EffectsController {
     pub status: Option<WorkerStatus>,
     pub luts: LutLibrary,
     pub backdrops: BackdropLibrary,
+    /// Chooser for the photo whose face is swapped in.
+    pub swap_picker: crate::picker::FilePicker,
     pub fonts: crate::fonts::FontList,
     pub profiles: ProfileStore,
     process: Option<Child>,
@@ -1486,6 +1539,7 @@ impl EffectsController {
                 paths::bundled("backgrounds"),
                 config_path.with_file_name("backgrounds"),
             ),
+            swap_picker: crate::picker::FilePicker::default(),
             fonts: crate::fonts::FontList::default(),
             profiles: ProfileStore::load(config_path.with_file_name("profiles"), seed_profiles),
             process: None,
@@ -1516,6 +1570,7 @@ impl EffectsController {
         put("flip", &session.flip);
         put("hold", &session.hold.key());
         put("hold_text", &one_line(&session.hold_text));
+        put("eye_contact_calibrate", &session.eye_calibration);
         put("badge_name", &one_line(&session.badge_name));
         put("badge_title", &one_line(&session.badge_title));
         out.push_str(&session.badge_design.to_config());
@@ -1737,6 +1792,12 @@ impl EffectsController {
             .arg(&self.status_path)
             .arg("--model-dir")
             .arg(model_dir)
+            .args(
+                paths::neural_dir()
+                    .map(|dir| ["--neural-dir".into(), dir.into_os_string()])
+                    .into_iter()
+                    .flatten(),
+            )
             .arg("--width")
             .arg(resolution.width.to_string())
             .arg("--height")
@@ -1901,12 +1962,15 @@ mod tests {
             eye_size: 0.25,
             nose_slim: 0.5,
             chin_slim: 0.375,
+            eye_contact: 0.625,
             lip_color: 2,
             lip_strength: 0.875,
             blush: 0.25,
             teeth: 0.5,
             distortion: 4,
             distortion_strength: 0.25,
+            face_swap: true,
+            face_swap_source: "/home/me/faces/someone else.jpg".into(),
             paint: 3,
             paint_strength: 0.5,
             anonymise: 2,

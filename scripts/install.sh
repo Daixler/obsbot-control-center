@@ -11,7 +11,8 @@
 # --skip-virtual-camera  do not set up the virtual camera other apps can pick
 #                        (the only step that asks for sudo)
 #
-# Uninstalling also removes the virtual camera again.
+# Uninstalling also removes the virtual camera again, and the optional
+# face-swap runtime (scripts/setup-face-swap.sh) if it was installed.
 set -euo pipefail
 
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -42,7 +43,7 @@ if [ "$uninstall" = 1 ]; then
     echo "Could not remove the virtual camera; run scripts/setup-virtual-camera.sh --remove later." >&2
   rm -f "$prefix/bin/obsbot-control-center" "$prefix/bin/obsbotctl" "$desktop_file" "$icon_file"
   rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/obsbot-control-center.desktop"
-  rm -rf "$share_dir" "$runtime_dir/venv" "$runtime_dir/models"
+  rm -rf "$share_dir" "$runtime_dir/venv" "$runtime_dir/models" "$runtime_dir/neural"
   echo "Removed. Your settings in ${XDG_CONFIG_HOME:-$HOME/.config}/obsbot-control-center were kept."
   exit 0
 fi

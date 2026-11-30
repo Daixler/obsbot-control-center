@@ -89,9 +89,12 @@ Amounts are `0..1` unless noted. Names must match between
 | `light_fill`, `light_rim`, `light_rim_color`, `light_dim` | rim colours: `white`, `warm`, `blue`, `pink`, `purple`, `green` |
 | `smoothing`, `slimming`, `nose_slim`, `chin_slim`, `eye_size`, `eye_brighten`, `blush`, `teeth` | amounts |
 | `skin_tone` | `-1..1` |
+| `eye_contact` | amount; how far the irises are moved towards the lens |
+| `eye_contact_calibrate` | any value; a change makes the worker measure where the irises rest now (the user is looking into the lens) and store it in `eye_contact.conf` |
 | `eye_color` | `natural`, `blue`, `green`, `hazel`, `gray`, `violet`, `amber` |
 | `lip_color`, `lip_strength` | `none`, `rose`, `red`, `coral`, `berry`, `plum`, `nude` |
 | `stickers` | comma-separated: `sunglasses`, `heart_glasses`, `dog`, `cat`, `bunny`, `moustache`, `crown`, `party_hat`, `top_hat`, `halo`, `horns`, `clown_nose` |
+| `face_swap`, `face_swap_source` | flag; path of the photo whose face is swapped in |
 | `distortion`, `distortion_strength` | `none`, `big_head`, `tiny_face`, `bug_eyes`, `alien`, `big_mouth`, `big_nose`, `chipmunk`, `swirl` |
 | `mask`, `mask_strength` | face paint: `none`, `hero`, `anon`, `clown`, `skull`, `zombie`, `gold`, `freckles` |
 | `anonymise`, `anonymise_style`, `anonymise_amount` | `off`/`eyes`/`face`; `pixel`/`blur`/`bar` |
@@ -126,6 +129,8 @@ detection runs and nothing live leaves the worker. Otherwise:
 2. **Detect** up to `faces` faces (478 landmarks with depth, plus expression
    scores) and, if needed, the person outline. Each face is paired with its
    own smoothing history, because the tracker may reorder faces.
+   Then the **face swap**, on the largest face only, so that everything
+   after applies to the swapped face.
 3. **Paint on the untouched faces** — skin, teeth, lips, blush, eyes, face
    paint — so make-up follows any later reshaping.
 4. **Reshape** — beauty tweaks and funny distortions for every face
@@ -147,6 +152,8 @@ detection runs and nothing live leaves the worker. Otherwise:
 | `lighting.py` | Key, fill and rim light and background dimming as one low-resolution gain map |
 | `beauty.py` | Retouching inside small face regions |
 | `warp.py` | The displacement field, face reshaping and distortions |
+| `faceswap.py` | Face swap: aligns the face, asks the model server, blends the result back inside the face outline; reports `off`, `missing`, `loading`, `no-photo`, `ready` or `failed` as `swap=` in the status file |
+| `swap_server.py` | The swap model itself, run with the optional runtime's Python as a child of the worker; talks over stdin/stdout |
 | `masks.py` | Face paint, drawn on a fixed-size canvas so cost does not grow with resolution |
 | `enhance.py` | Auto-correct: measured a few times a second, applied as one lookup table |
 | `framing.py` | Whiteboard straightening and the smoothed auto-framing crop |
@@ -156,6 +163,7 @@ detection runs and nothing live leaves the worker. Otherwise:
 | `art.py` | Procedurally drawn sprites (no image assets) and the sprite blitter |
 | `stickers.py` | Where each sprite sits relative to the head |
 | `triggers.py` | Expression-triggered particles, rainbow and storm cloud; applause and idea effects |
+| `gaze.py` | Eye contact: moves each iris, inside the eye opening only, to its calibrated looking-at-the-lens position |
 | `gestures.py` | Clap, raised-index-finger and shaken-fist detection from hand landmarks (the hand tracker runs only while `applause`, `idea` or `fireworks` is on) |
 | `luts/generate.py` | Regenerates the bundled `.cube` files from formulas |
 
@@ -204,6 +212,25 @@ GUI side (`crates/obsbot-gui/src/`):
 - **The anonymiser is not a security feature.** It covers nothing until a
   face is first detected, and other programs reading the camera directly see
   the unfiltered picture.
+- **Face swap runs in its own process.** The model needs PyTorch on the GPU;
+  the worker's environment has MediaPipe instead, and loading both into one
+  process got it killed on the test machine. `scripts/setup-face-swap.sh`
+  builds the second environment in `<data dir>/neural` and records in
+  `neural/env` whether the card needs `HSA_OVERRIDE_GFX_VERSION` (unlisted
+  AMD cards do). The worker starts the server on first use and carries on
+  without the swap while it loads (a few seconds) or if it fails. The model
+  is converted from ONNX at start-up and runs at full precision: half
+  precision produced NaNs. One swap is a round trip of about 28 ms on a
+  Radeon RX 6700 XT; on the CPU it took about 360 ms, so there is no CPU
+  fallback.
+- Eye contact moves pixels, it does not repaint the eye, so it only covers
+  small angles: the iris travels at most 0.7 of its radius, and the correction
+  fades out when the gaze is far from the lens, the eye closes, or the head
+  is turned far or is moving. Larger moves were tried and smear the iris. The
+  target follows the head: turned to a side screen, the irises are moved
+  off-centre, back towards the lens. The resting position of an
+  iris differs between faces, hence the calibration; it applies to the
+  largest face only.
 
 ## Adding an effect
 
