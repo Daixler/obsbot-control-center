@@ -2356,6 +2356,7 @@ dependencies = [
  "ksni",
  "obsbot-core",
  "v4l",
+ "winit",
 ]
 
 [[package]]

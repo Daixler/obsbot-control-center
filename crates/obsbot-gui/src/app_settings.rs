@@ -37,7 +37,7 @@ impl AppSettings {
                 .map(|value| (*value).to_owned())
                 .unwrap_or_default(),
             start_effects: flag(&values, "start_effects", false),
-            keep_running: flag(&values, "keep_running", false),
+            keep_running: flag(&values, "keep_running", true),
             restore_camera: flag(&values, "restore_camera", true),
             sleep_on_lock: flag(&values, "sleep_on_lock", false),
             sleep_when_unused: flag(&values, "sleep_when_unused", false),
@@ -103,10 +103,10 @@ mod tests {
         let path = std::env::temp_dir().join(format!("obsbot-app-{}.conf", std::process::id()));
         let _ = fs::remove_file(&path);
         let mut settings = AppSettings::from_file(path.clone());
-        assert!(settings.restore_camera && !settings.keep_running && !settings.start_effects);
+        assert!(settings.restore_camera && settings.keep_running && !settings.start_effects);
         assert!(settings.startup_profile.is_empty());
         settings.startup_profile = "Meeting".into();
-        settings.keep_running = true;
+        settings.keep_running = false;
         settings.sleep_on_lock = true;
         settings.restore_camera = false;
         settings.save().unwrap();

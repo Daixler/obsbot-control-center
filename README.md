@@ -71,7 +71,7 @@ elsewhere, select **OBSBOT Virtual Camera** in the receiving application.
 | --- | --- |
 | **Looks** | Eleven colour grades (Golden, Arctic, Pop, Vintage, Cinema, Sunset, Dream, Neon, Mono, Noir, Sepia) with an intensity slider; eight bundled LUTs and your own imported `.cube` LUTs; plus film grain, vignette and glow |
 | **Lights** | **Auto-correct** for dim rooms and colour casts, and virtual studio lighting: a key light you aim by dragging a lamp around your head (brightness and warmth), fill light, a coloured rim light and background dimming; presets for Studio, Soft, Dramatic, Spotlight, Golden, Neon and Night |
-| **Beauty** | Skin smoothing and warmth, blush, face and nose slimming, bigger and brighter eyes, eye colour, lip colour, teeth whitening; *Natural* and *Glam* presets |
+| **Beauty** | Skin smoothing and warmth, blush, face, nose and chin slimming, bigger and brighter eyes, eye colour, lip colour, teeth whitening; *Natural* and *Glam* presets |
 | **Stickers** | Shades, heart glasses, puppy, kitty, bunny, moustache, crown, party hat, top hat, halo, horns and a red nose — combine freely, they follow your head |
 | **Funny** | Big head, tiny face, bug eyes, alien, big mouth, big nose, chipmunk cheeks and swirl |
 | **Magic** | Effects set off by your expression: smile for hearts, open your mouth for a rainbow, raise your eyebrows for jiggling question marks, blow a kiss for flying hearts, look concerned for a thundercloud with rain and lightning (with a sensitivity slider), clap for rising clapping hands, raise your index finger for a light bulb and an explosion of stars, shake your fist for fireworks |
@@ -146,10 +146,13 @@ either is on. The message is set under **App → Away message**.
 
 - *Start with* a chosen profile, so yesterday's effects never follow you into
   a call, and optionally switch effects on at start.
-- *Keep running when the window is closed* leaves the app in the tray. The
-  tray menu switches profiles and toggles effects, *Be right back*, *Freeze*
-  and privacy mode. With the window closed the app stops reading the camera
-  unless the virtual camera is in use.
+- *Keep running when the window is closed* (on by default) leaves the app in
+  the tray; a click on the tray icon brings the window back. The tray menu
+  switches profiles and toggles effects, *Be right back*, *Freeze* and privacy
+  mode. With the window closed the app stops reading the camera unless the
+  virtual camera is in use.
+- A camera that drops off the USB bus (unplugged, or its hub reset) is picked
+  up again when it returns, and effects that were running are switched back on.
 - *Start in the tray when I log in* writes an XDG autostart entry. Desktops
   that ignore those (plain Hyprland, for example) need one line instead:
   `exec-once = obsbot-control-center --background`.

@@ -40,6 +40,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use theme::*;
 use tray::TrayIcon;
+use winit::application::ApplicationHandler;
+use winit::event::{StartCause, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::platform::run_on_demand::EventLoopExtRunOnDemand as _;
+use winit::window::WindowId;
 
 const FOVS: [Fov; 3] = [Fov::Wide, Fov::Normal, Fov::Narrow];
 
@@ -126,23 +131,37 @@ fn main() -> eframe::Result {
     let tray = TrayIcon::start(sender);
     let core = Arc::new(Mutex::new(Core::new(receiver, status, tray, !background)));
 
+    // The window system connection outlives the window, so it has to be
+    // served while the window is closed too: a compositor that gets no answer
+    // to its pings reports the app as not responding.
+    let mut event_loop: Option<EventLoop<eframe::UserEvent>> = None;
     let mut show_window = !background;
     loop {
         if show_window {
+            if event_loop.is_none() {
+                event_loop = Some(EventLoop::with_user_event().build()?);
+            }
+            let event_loop = event_loop.as_mut().expect("just created");
             let (size, min_size) = window_sizes(lock(&core).app.compact);
             let options = eframe::NativeOptions {
                 viewport: egui::ViewportBuilder::default()
                     .with_inner_size(size)
                     .with_min_inner_size(min_size)
                     .with_title("OBSBOT Control Center"),
+                // Waiting for the display would stall the app whenever the
+                // window is not visible, e.g. on another workspace.
+                vsync: false,
                 ..Default::default()
             };
             let shared = core.clone();
-            eframe::run_native(
+            let mut window = eframe::create_native(
                 "OBSBOT Control Center",
                 options,
                 Box::new(move |cc| Ok(Box::new(App::new(cc, shared)))),
-            )?;
+                event_loop,
+            );
+            event_loop.run_app_on_demand(&mut window)?;
+            drop(window);
             let mut core = lock(&core);
             let hidden = std::mem::take(&mut core.hide_requested);
             if core.quit || !(hidden || core.app.keep_running) {
@@ -150,19 +169,19 @@ fn main() -> eframe::Result {
             }
         }
         // Window closed (or never opened): keep serving the tray and commands.
-        show_window = loop {
-            {
-                let mut core = lock(&core);
-                core.tick();
-                if core.quit {
-                    break false;
-                }
-                if std::mem::take(&mut core.show_requested) {
-                    break true;
+        let mut idle = Windowless {
+            core: core.clone(),
+            show: false,
+        };
+        match &mut event_loop {
+            Some(event_loop) => event_loop.run_app_on_demand(&mut idle)?,
+            None => {
+                while !idle.step() {
+                    std::thread::sleep(Windowless::INTERVAL);
                 }
             }
-            std::thread::sleep(Duration::from_millis(100));
-        };
+        }
+        show_window = idle.show;
         if !show_window {
             break;
         }
@@ -170,6 +189,40 @@ fn main() -> eframe::Result {
     lock(&core).shutdown();
     ipc::close();
     Ok(())
+}
+
+/// Runs the app while no window is open. Driven by the window system's
+/// event loop once there is one, so the compositor's pings get answered.
+struct Windowless {
+    core: Arc<Mutex<Core>>,
+    /// Whether it ended because the window was asked for.
+    show: bool,
+}
+
+impl Windowless {
+    const INTERVAL: Duration = Duration::from_millis(100);
+
+    /// Do the periodic work; true when the window or the end was asked for.
+    fn step(&mut self) -> bool {
+        let mut core = lock(&self.core);
+        core.tick();
+        self.show = !core.quit && std::mem::take(&mut core.show_requested);
+        core.quit || self.show
+    }
+}
+
+impl ApplicationHandler<eframe::UserEvent> for Windowless {
+    fn new_events(&mut self, event_loop: &ActiveEventLoop, _: StartCause) {
+        if self.step() {
+            event_loop.exit();
+        } else {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Self::INTERVAL));
+        }
+    }
+
+    fn resumed(&mut self, _: &ActiveEventLoop) {}
+
+    fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
 }
 
 fn lock(core: &Mutex<Core>) -> std::sync::MutexGuard<'_, Core> {
@@ -238,6 +291,9 @@ struct Core {
     panel: usize,
     effects_tab: Group,
     last_poll: Instant,
+    /// When effects were last seen running, to resume them after a reconnect.
+    effects_seen: Option<Instant>,
+    resume_effects: bool,
     last_tick: Instant,
     error: Option<String>,
     camera_file: PathBuf,
@@ -278,6 +334,8 @@ impl Core {
             panel: 0,
             effects_tab: Group::Looks,
             last_poll: Instant::now(),
+            effects_seen: None,
+            resume_effects: false,
             last_tick: Instant::now(),
             error: None,
             camera_file: conf::config_dir().join("camera.conf"),
@@ -490,12 +548,22 @@ impl Core {
             }
         }
 
+        if self.effects.enabled {
+            self.effects_seen = Some(Instant::now());
+        }
+
         // Reconnect / periodic status poll.
         if self.dev.is_none() && self.last_poll.elapsed() > Duration::from_secs(2) {
             self.dev = Device::discover().ok();
             self.last_poll = Instant::now();
             if self.dev.is_some() {
+                self.error = None;
                 self.connected();
+                if std::mem::take(&mut self.resume_effects) {
+                    if let Some(input) = self.input() {
+                        let _ = self.effects.start(&input, &mut self.preview);
+                    }
+                }
             }
         } else if self.last_poll.elapsed() > Duration::from_millis(1500) {
             self.refresh(false);
@@ -737,17 +805,39 @@ impl Core {
             Ok(())
         })();
         if let Err(e) = ok {
-            self.error = Some(format!("camera read failed: {e}"));
+            self.device_failed(format!("camera read failed: {e}"), &e);
         }
+    }
+
+    /// Note a failed camera call. A camera that went away (unplugged, or the
+    /// hub it hangs on reset) is dropped so `tick` looks for it again; its
+    /// video node may come back under another number.
+    fn device_failed(&mut self, text: String, error: &std::io::Error) {
+        if !gone(error) {
+            self.error = Some(text);
+            return;
+        }
+        self.dev = None;
+        self.last_poll = Instant::now();
+        self.error = Some("Camera disconnected — waiting for it to come back".into());
+        // Its worker dies with the camera, possibly just before this notices.
+        let recently = Duration::from_secs(10);
+        self.resume_effects |= self.effects_seen.is_some_and(|at| at.elapsed() < recently);
     }
 
     fn with_dev(&mut self, f: impl FnOnce(&Device) -> std::io::Result<()>) {
         let Some(dev) = &self.dev else { return };
         match f(dev) {
             Ok(()) => self.error = None,
-            Err(e) => self.error = Some(e.to_string()),
+            Err(e) => self.device_failed(e.to_string(), &e),
         }
     }
+}
+
+/// Whether an error says the camera itself is no longer there.
+fn gone(error: &std::io::Error) -> bool {
+    // ENODEV; a node that has already been removed reports ENOENT or ENXIO.
+    matches!(error.raw_os_error(), Some(19 | 2 | 6))
 }
 
 /// The window. It can be closed and reopened; `Core` lives on.
@@ -816,12 +906,15 @@ impl Core {
         if self.app.compact {
             // Controls only: no second view of your own face during a call.
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(PANEL))
-                .show(ctx, |ui| {
-                    let spare = (ui.available_width() - COMPACT_WIDTH).max(0.0) / 2.0;
+                .frame(
                     egui::Frame::new()
-                        .inner_margin(egui::Margin::symmetric((16.0 + spare) as i8, 14))
-                        .show(ui, |ui| self.side_ui(ui));
+                        .fill(PANEL)
+                        .inner_margin(egui::Margin::symmetric(16, 14)),
+                )
+                .show(ctx, |ui| {
+                    // Fill a narrow window; stay readable in a wide tile.
+                    ui.set_max_width(COMPACT_MAX_WIDTH);
+                    self.side_ui(ui);
                 });
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
             return;
@@ -899,8 +992,10 @@ impl Core {
     }
 }
 
-/// Width of the controls column in the compact layout.
+/// Width of the controls column in the compact layout, and the widest it
+/// grows when the window is larger.
 const COMPACT_WIDTH: f32 = 380.0;
+const COMPACT_MAX_WIDTH: f32 = 560.0;
 
 /// Window size and minimum size for the full and the compact layout.
 fn window_sizes(compact: bool) -> ([f32; 2], [f32; 2]) {
@@ -921,9 +1016,13 @@ impl Core {
         if self.app.compact {
             // The preview's status and step-away buttons, which would
             // otherwise be out of reach in this layout.
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.hold_ui(ui);
-            });
+            // A fixed-height row: a bare right-to-left layout would claim all
+            // the remaining height and push the panel out of the window.
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 28.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| self.hold_ui(ui),
+            );
             ui.add_space(8.0);
         }
         egui::ScrollArea::vertical()
@@ -1411,6 +1510,30 @@ impl Core {
 
 #[cfg(test)]
 mod tests {
+    use eframe::egui;
+
+    /// The compact layout's status row must leave the rest of the window to
+    /// the panel below it (a bare right-to-left layout takes all the height).
+    #[test]
+    fn compact_status_row_leaves_room_for_the_panel() {
+        let ctx = egui::Context::default();
+        let mut left = 0.0;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let before = ui.available_height();
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), 28.0),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        ui.label("LIVE");
+                    },
+                );
+                left = before - ui.available_height();
+            });
+        });
+        assert!(left < 40.0, "the status row took {left} points of height");
+    }
+
     /// Icons used in this file must exist in the bundled fonts.
     #[test]
     fn camera_panel_icons_have_glyphs() {
