@@ -104,7 +104,8 @@ class WarpField:
         return moved
 
 
-def reshape_face(field: WarpField, face: Face, slimming: float, nose_slim: float, eye_size: float) -> None:
+def reshape_face(field: WarpField, face: Face, slimming: float, nose_slim: float, eye_size: float,
+                 chin_slim: float = 0.0) -> None:
     pts = face.pts
     if slimming > 0.01:
         center = pts[1]
@@ -118,6 +119,13 @@ def reshape_face(field: WarpField, face: Face, slimming: float, nose_slim: float
         for index in (129, 358):
             wing = pts[index]
             field.push(wing, wing + (bridge - wing) * 0.22, face.width * 0.2, nose_slim)
+    if chin_slim > 0.01:
+        # Draw the lower jaw in towards the middle of the chin, for a narrower,
+        # more pointed chin; the cheeks and the chin tip stay where they are.
+        middle = (pts[17] + pts[152]) / 2.0
+        for index in (136, 150, 365, 379):
+            jaw = pts[index]
+            field.push(jaw, jaw + (middle - jaw) * 0.2, face.width * 0.26, chin_slim * 0.6)
     if eye_size > 0.01:
         for center, width in face.eyes():
             field.bulge(center, width * 1.25, 0.3 * eye_size)

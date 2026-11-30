@@ -759,6 +759,7 @@ pub struct EffectSettings {
     pub eye_brighten: f32,
     pub eye_size: f32,
     pub nose_slim: f32,
+    pub chin_slim: f32,
     pub lip_color: usize,
     pub lip_strength: f32,
     pub blush: f32,
@@ -819,6 +820,7 @@ impl Default for EffectSettings {
             eye_brighten: 0.0,
             eye_size: 0.0,
             nose_slim: 0.0,
+            chin_slim: 0.0,
             lip_color: 0,
             lip_strength: 0.6,
             blush: 0.0,
@@ -888,6 +890,7 @@ impl EffectSettings {
         put("eye_brighten", &self.eye_brighten);
         put("eye_size", &self.eye_size);
         put("nose_slim", &self.nose_slim);
+        put("chin_slim", &self.chin_slim);
         put("lip_color", &LIP_COLORS[self.lip_color].key);
         put("lip_strength", &self.lip_strength);
         put("blush", &self.blush);
@@ -986,6 +989,7 @@ impl EffectSettings {
             eye_brighten: unit("eye_brighten", 0.0),
             eye_size: unit("eye_size", 0.0),
             nose_slim: unit("nose_slim", 0.0),
+            chin_slim: unit("chin_slim", 0.0),
             lip_color: index("lip_color", &LIP_COLORS.each_ref().map(|t| t.key)),
             lip_strength: unit("lip_strength", defaults.lip_strength),
             blush: unit("blush", 0.0),
@@ -1071,6 +1075,7 @@ impl EffectSettings {
             || self.eye_brighten > ON
             || self.eye_size > ON
             || self.nose_slim > ON
+            || self.chin_slim > ON
             || (self.lip_color != 0 && self.lip_strength > ON)
             || self.blush > ON
             || self.teeth > ON
@@ -1190,6 +1195,7 @@ impl EffectSettings {
                 self.eye_brighten = 0.0;
                 self.eye_size = 0.0;
                 self.nose_slim = 0.0;
+                self.chin_slim = 0.0;
                 self.lip_color = 0;
                 self.lip_strength = defaults.lip_strength;
                 self.blush = 0.0;
@@ -1894,6 +1900,7 @@ mod tests {
             eye_brighten: 0.625,
             eye_size: 0.25,
             nose_slim: 0.5,
+            chin_slim: 0.375,
             lip_color: 2,
             lip_strength: 0.875,
             blush: 0.25,

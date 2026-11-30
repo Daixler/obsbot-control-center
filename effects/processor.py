@@ -50,6 +50,7 @@ class Settings:
     eye_brighten: float = 0.0
     eye_size: float = 0.0
     nose_slim: float = 0.0
+    chin_slim: float = 0.0
     lip_color: str = "none"
     lip_strength: float = 0.6
     blush: float = 0.0
@@ -103,7 +104,7 @@ class Settings:
 
 
 _UNIT_FIELDS = ("look_strength", "grain", "vignette", "glow", "smoothing", "slimming", "eye_brighten",
-                "eye_size", "nose_slim", "lip_strength", "blush", "teeth", "distortion_strength",
+                "eye_size", "nose_slim", "chin_slim", "lip_strength", "blush", "teeth", "distortion_strength",
                 "mask_strength", "blur", "lut_strength", "anonymise_amount", "storm_sensitivity", "auto_enhance", "autoframe", "badge_size", "badge_opacity",
                 "badge_margin", "light_key", "light_fill", "light_rim", "light_dim")
 _SIGNED_FIELDS = ("skin_tone", "light_x", "light_y", "light_warmth")
@@ -418,7 +419,8 @@ class Effects:
                    or settings.eye_color != "natural" or settings.eye_brighten > 0.01
                    or (settings.lip_color != "none" and settings.lip_strength > 0.01)
                    or settings.blush > 0.01 or settings.teeth > 0.01)
-        reshape = settings.slimming > 0.01 or settings.nose_slim > 0.01 or settings.eye_size > 0.01
+        reshape = (settings.slimming > 0.01 or settings.nose_slim > 0.01 or settings.eye_size > 0.01
+                   or settings.chin_slim > 0.01)
         distortion = settings.distortion != "none" and settings.distortion_strength > 0.01
         paint = settings.mask != "none" and settings.mask_strength > 0.01
         lit = (settings.light_key > 0.01 or settings.light_fill > 0.01
@@ -467,7 +469,8 @@ class Effects:
         self.field.reset()
         if faces and (reshape or distortion):
             for face in faces:
-                reshape_face(self.field, face, settings.slimming, settings.nose_slim, settings.eye_size)
+                reshape_face(self.field, face, settings.slimming, settings.nose_slim, settings.eye_size,
+                             settings.chin_slim)
                 if distortion:
                     distort(self.field, face, settings.distortion, settings.distortion_strength)
             frame = self.field.apply(frame)

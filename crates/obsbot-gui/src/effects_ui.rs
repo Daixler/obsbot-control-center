@@ -629,6 +629,7 @@ fn beauty_tab(ui: &mut Ui, settings: &mut EffectSettings) {
     caption(ui, "Face shape");
     amount(ui, "Slim face", &mut settings.slimming, 0.0..=1.0, 0.0);
     amount(ui, "Slim nose", &mut settings.nose_slim, 0.0..=1.0, 0.0);
+    amount(ui, "Slim chin", &mut settings.chin_slim, 0.0..=1.0, 0.0);
     amount(ui, "Bigger eyes", &mut settings.eye_size, 0.0..=1.0, 0.0);
 
     caption(ui, "Eyes");

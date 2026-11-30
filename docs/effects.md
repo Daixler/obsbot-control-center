@@ -87,7 +87,7 @@ Amounts are `0..1` unless noted. Names must match between
 | `grain`, `vignette`, `glow` | amounts |
 | `light_key`, `light_x`, `light_y`, `light_warmth` | key light; position and warmth are `-1..1`, `+y` is above the head |
 | `light_fill`, `light_rim`, `light_rim_color`, `light_dim` | rim colours: `white`, `warm`, `blue`, `pink`, `purple`, `green` |
-| `smoothing`, `slimming`, `nose_slim`, `eye_size`, `eye_brighten`, `blush`, `teeth` | amounts |
+| `smoothing`, `slimming`, `nose_slim`, `chin_slim`, `eye_size`, `eye_brighten`, `blush`, `teeth` | amounts |
 | `skin_tone` | `-1..1` |
 | `eye_color` | `natural`, `blue`, `green`, `hazel`, `gray`, `violet`, `amber` |
 | `lip_color`, `lip_strength` | `none`, `rose`, `red`, `coral`, `berry`, `plum`, `nude` |
