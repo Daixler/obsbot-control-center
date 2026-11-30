@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-This repository is a Rust 2021 workspace. `crates/obsbot-core/` contains device discovery, V4L2 controls, and the UVC extension-unit protocol. `crates/obsbot-cli/` builds the `obsbotctl` command-line client, while `crates/obsbot-gui/` builds the native egui control center and its preview capture thread. `effects/` holds the Python worker that renders filters into the virtual camera (`processor.py` plus one module per effect family); the GUI drives it through a `key=value` settings file, so effect names must match between `crates/obsbot-gui/src/effects.rs` and the worker. The effects pipeline is documented in `docs/effects.md`. Protocol notes live in `docs/protocol.md`; raw device observations belong in `docs/device-recon/`. Treat `target/` as generated output and do not commit it.
+This repository is a Rust 2021 workspace. `crates/obsbot-core/` contains device discovery, V4L2 controls, and the UVC extension-unit protocol. `crates/obsbot-cli/` builds the `obsbotctl` command-line client, while `crates/obsbot-gui/` builds the native egui control center and its preview capture thread. `effects/` holds the Python worker that renders filters into the virtual camera (`processor.py` plus one module per effect family); the GUI drives it through a `key=value` settings file, so effect names must match between `crates/obsbot-gui/src/effects.rs` and the worker. The GUI is one process whose window can close while its `Core` keeps serving the tray and `obsbotctl app …` commands; that design, the settings files and the effects pipeline are documented in `docs/effects.md`. Protocol notes live in `docs/protocol.md`; raw device observations belong in `docs/device-recon/`. Treat `target/` as generated output and do not commit it.
 
 ## Build, Test, and Development Commands
 
@@ -10,6 +10,7 @@ This repository is a Rust 2021 workspace. `crates/obsbot-core/` contains device 
 - `cargo build --release` produces `target/release/obsbotctl` and `target/release/obsbot-control-center`.
 - `cargo run -p obsbot-cli -- status` runs the CLI against a connected camera.
 - `cargo run -p obsbot-gui` launches the native GUI.
+- `bash scripts/install.sh` installs a release for the current user; `--skip-runtime` skips the Python environment and `--skip-virtual-camera` skips the only step that needs sudo. `bash scripts/setup-face-swap.sh` adds the optional GPU runtime for the face swap.
 - `cargo test --workspace` runs all unit and documentation tests.
 - `cargo fmt --all -- --check` verifies formatting; `cargo clippy --workspace -- -D warnings` rejects lint warnings.
 

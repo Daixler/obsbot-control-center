@@ -12,5 +12,7 @@ path = "src/main.rs"
 [dependencies]
 obsbot-core = { path = "../obsbot-core" }
 eframe = "0.32"
+winit = { version = "0.30", default-features = false }
 v4l = "0.14"
-image = { version = "0.25", default-features = false, features = ["jpeg"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }

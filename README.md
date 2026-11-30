@@ -53,7 +53,7 @@ One-time setup:
 
 ```sh
 bash scripts/setup-effects.sh          # effects runtime (required)
-bash scripts/setup-virtual-camera.sh   # optional: share with other apps
+bash scripts/setup-virtual-camera.sh --persist   # optional: share with other apps
 cargo run --release -p obsbot-gui
 ```
 
@@ -70,13 +70,13 @@ elsewhere, select **OBSBOT Virtual Camera** in the receiving application.
 | Tab | What it does |
 | --- | --- |
 | **Looks** | Eleven colour grades (Golden, Arctic, Pop, Vintage, Cinema, Sunset, Dream, Neon, Mono, Noir, Sepia) with an intensity slider; eight bundled LUTs and your own imported `.cube` LUTs; plus film grain, vignette and glow |
-| **Lights** | Virtual studio lighting: a key light you aim by dragging a lamp around your head (brightness and warmth), fill light, a coloured rim light and background dimming; presets for Studio, Soft, Dramatic, Spotlight, Golden, Neon and Night |
-| **Beauty** | Skin smoothing and warmth, blush, face and nose slimming, bigger and brighter eyes, eye colour, lip colour, teeth whitening; *Natural* and *Glam* presets |
+| **Lights** | **Auto-correct** for dim rooms and colour casts, and virtual studio lighting: a key light you aim by dragging a lamp around your head (brightness and warmth), fill light, a coloured rim light and background dimming; presets for Studio, Soft, Dramatic, Spotlight, Golden, Neon and Night |
+| **Beauty** | Skin smoothing and warmth, blush, face, nose and chin slimming, bigger and brighter eyes, eye contact (turns your eyes to the camera while you look at the screen), eye colour, lip colour, teeth whitening; *Natural* and *Glam* presets |
 | **Stickers** | Shades, heart glasses, puppy, kitty, bunny, moustache, crown, party hat, top hat, halo, horns and a red nose — combine freely, they follow your head |
-| **Funny** | Big head, tiny face, bug eyes, alien, big mouth, big nose, chipmunk cheeks and swirl |
-| **Magic** | Effects set off by your expression: smile for hearts, open your mouth for a rainbow, raise your eyebrows for stars, blow a kiss for flying hearts, look concerned for a thundercloud with rain and lightning |
+| **Funny** | Big head, tiny face, bug eyes, alien, big mouth, big nose, chipmunk cheeks and swirl; *Face swap* wears the face from a photo (optional GPU runtime, see [Installing](#installing)) |
+| **Magic** | Effects set off by your expression: smile for hearts, open your mouth for a rainbow, raise your eyebrows for jiggling question marks, blow a kiss for flying hearts, look concerned for a thundercloud with rain and lightning (with a sensitivity slider), clap for rising clapping hands, raise your index finger for a light bulb and an explosion of stars, shake your fist for fireworks |
 | **Paint** | Face paint that keeps your natural shading: hero mask, anon mask, clown, skull, zombie, gold and freckles; plus an anonymiser that pixelates, blurs or blacks out your eyes or whole face |
-| **Backdrop** | Background blur or a replacement picture |
+| **Scene** | Background blur or a picture from a thumbnail library (six bundled, add your own); **auto-framing** that keeps you centred; how many people to follow (1–4); mirror and flip; a **name badge** with name and title, whose design you control (five styles, title below or on one line, six positions, size, edge distance, colour, panel opacity, any installed font, bold and capitals); a corner **logo** |
 
 Everything that is switched on appears as a removable chip above the preview,
 each tab has its own **Reset**, and clicking a slider's value restores its
@@ -89,8 +89,9 @@ effect setting under a name. Click a profile to switch to it, or press
 **Ctrl+1** … **Ctrl+9** anywhere in the window for the first nine (in
 alphabetical order). **Save as…** stores the current settings; after tweaking
 an applied profile you can **Update** or **Revert** it; an unmodified profile
-can be deleted. Four starters (Incognito, Meeting, Party, Studio) are created
-on first launch. Profiles are plain files in
+can be deleted. The built-in **Neutral** profile is always first (Ctrl+1): it
+switches every effect off and cannot be changed or deleted. Four starters
+(Incognito, Meeting, Party, Studio) are created on first launch. Profiles are plain files in
 `$XDG_CONFIG_HOME/obsbot-control-center/profiles/`, so they are easy to back
 up or share.
 
@@ -110,8 +111,113 @@ are described in [`docs/effects.md`](docs/effects.md).
 Use 720p/30 for the best quality/performance balance. Resolution or frame-rate
 changes restart the stream; other effects update live. Effects run on the CPU:
 the virtual camera card shows the achieved frame rate and suggests a smaller
-output size if many effects are stacked. If the virtual camera is missing
-after reboot, rerun `bash scripts/setup-virtual-camera.sh`.
+output size if many effects are stacked. The virtual camera
+needs the `v4l2loopback` kernel module from your distribution; `--persist`
+recreates the camera at every boot, without it the camera lasts until the next
+reboot, and `--remove` takes it away again.
+
+The **Effects camera** card shows what other apps can get right now: *Not set
+up*, *Ready* (set up, but hidden from other apps until the effects camera is
+on), *Connecting*, or *On air* with the number of programs that have the
+camera open. Other apps only list the virtual camera while effects are being
+sent to it, so keep the control center running during a call (**App → Keep
+running when the window is closed**) and reload the page or restart the video app if
+the camera is still missing from its list.
+
+The hand gestures in **Magic** — clap, raise your index finger, shake your
+fist — use a hand tracker that only runs while one of them is switched on.
+Clapping needs three quick claps; with your hands close to the camera, fast
+waving can also set it off. The question marks and the idea stars have their
+own colour, and the thundercloud has a sensitivity slider.
+
+## Everyday use in the office
+
+**Controls only.** *Hide preview*, at the top of the controls column, shrinks
+the window to the controls so you do not see yourself twice during a call.
+The on-air status and the step-away buttons move into the column. With the
+preview hidden the app stops drawing pictures for itself, so effects keep
+running only when the virtual camera is set up.
+
+**Stepping away.** *Be right back* and *Freeze*, above the preview, replace
+your picture with an away card or the last frame. Nothing live is sent while
+either is on. The message is set under **App → Away message**.
+
+**Always ready.** In the **App** panel:
+
+- *Start with* a chosen profile, so yesterday's effects never follow you into
+  a call, and optionally switch effects on at start.
+- *Keep running when the window is closed* (on by default) leaves the app in
+  the tray; a click on the tray icon brings the window back. The tray menu
+  switches profiles and toggles effects, *Be right back*, *Freeze* and privacy
+  mode. With the window closed the app stops reading the camera unless the
+  virtual camera is in use.
+- A camera that drops off the USB bus (unplugged, or its hub reset) is picked
+  up again when it returns, and effects that were running are switched back on.
+- *Start in the tray when I log in* writes an XDG autostart entry. Desktops
+  that ignore those (plain Hyprland, for example) need one line instead:
+  `exec-once = obsbot-control-center --background`.
+
+**Shortcuts that work everywhere.** Every action is a command you can bind in
+your desktop's keyboard settings:
+
+```sh
+obsbotctl app brb                 # toggle the away card
+obsbotctl app brb Back at 3       # …with a message
+obsbotctl app freeze
+obsbotctl app privacy toggle      # camera sleep
+obsbotctl app effects toggle
+obsbotctl app profile Meeting     # or: profile next / profile previous
+obsbotctl app position Whiteboard
+obsbotctl app show                # or: hide, quit, status
+```
+
+For Hyprland: `bind = SUPER, F9, exec, obsbotctl app brb`.
+
+**Automatic privacy** (App panel, both off by default): sleep the camera while
+the screen is locked, and sleep it when nothing is watching — that is, when
+this window is closed and no other program has the virtual camera open. The
+camera wakes by itself afterwards, unless you put it to sleep yourself.
+
+**Camera settings that stick.** Zoom, field of view, tracking mode, exposure,
+white balance and the other Image settings are saved as you change them and
+put back whenever the camera connects.
+
+**Positions.** The Camera panel's *Positions* card remembers where the camera
+points and how far it is zoomed, under names of your choice ("Desk",
+"Whiteboard", "Room"). A position can also **straighten a whiteboard**: drag
+four dots onto its corners in the preview and it fills the picture, squared
+up. Recalling such a position switches tracking off so the camera holds still.
+
+**Meeting rooms.** *People to follow* on the Scene tab makes effects,
+auto-framing and the anonymiser work for up to four faces. Expression
+triggers and the key light follow the largest face.
+
+## Installing
+
+`scripts/install.sh` builds the release and installs it for your user — the
+programs to `~/.local/bin`, the effects to
+`~/.local/share/obsbot-control-center`, plus a launcher entry — so the app no
+longer depends on this checkout. It also creates the effects runtime (a Python
+environment and the MediaPipe models, about 300 MB) and sets up the virtual
+camera so it is there after every boot; that last step is the only one that
+asks for your password, and the install still finishes without it. `--prefix
+DIR` installs elsewhere, `--skip-runtime` leaves the runtime alone,
+`--skip-virtual-camera` leaves the system untouched, and `--uninstall` removes
+everything, including the virtual camera, except your settings. `obsbot-control-center --paths` shows which
+runtime the app found. There are no distribution packages yet.
+
+**Face swap** needs a second, optional runtime that the installer leaves out
+because of its size: PyTorch for your graphics card (NVIDIA or AMD; up to
+about 18 GB on disk for AMD) and two model files.
+
+```sh
+bash scripts/setup-face-swap.sh --accept-model-license   # --remove deletes it
+```
+
+The models come from the InsightFace project and are licensed for
+non-commercial research use only; the flag confirms you have read that. Only
+swap in faces you have the right to use. On a Radeon RX 6700 XT the swap adds
+about 30 ms per frame. Without a supported graphics card it does not run.
 
 ## CLI usage
 
