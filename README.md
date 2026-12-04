@@ -73,7 +73,7 @@ elsewhere, select **OBSBOT Virtual Camera** in the receiving application.
 | **Lights** | **Auto-correct** for dim rooms and colour casts, and virtual studio lighting: a key light you aim by dragging a lamp around your head (brightness and warmth), fill light, a coloured rim light and background dimming; presets for Studio, Soft, Dramatic, Spotlight, Golden, Neon and Night |
 | **Beauty** | Skin smoothing and warmth, blush, face, nose and chin slimming, bigger and brighter eyes, eye contact (turns your eyes to the camera while you look at the screen), eye colour, lip colour, teeth whitening; *Natural* and *Glam* presets |
 | **Stickers** | Shades, heart glasses, puppy, kitty, bunny, moustache, crown, party hat, top hat, halo, horns and a red nose — combine freely, they follow your head |
-| **Funny** | Big head, tiny face, bug eyes, alien, big mouth, big nose, chipmunk cheeks and swirl; *Face swap* wears the face from a photo (optional GPU runtime, see [Installing](#installing)) |
+| **Funny** | Big head, tiny face, bug eyes, alien, big mouth, big nose, chipmunk cheeks and swirl; *Face swap* wears the face from a photo and *Animated photo* shows a photo or painting that moves like you (both need an optional GPU runtime, see [Installing](#installing)) |
 | **Magic** | Effects set off by your expression: smile for hearts, open your mouth for a rainbow, raise your eyebrows for jiggling question marks, blow a kiss for flying hearts, look concerned for a thundercloud with rain and lightning (with a sensitivity slider), clap for rising clapping hands, raise your index finger for a light bulb and an explosion of stars, shake your fist for fireworks |
 | **Paint** | Face paint that keeps your natural shading: hero mask, anon mask, clown, skull, zombie, gold and freckles; plus an anonymiser that pixelates, blurs or blacks out your eyes or whole face |
 | **Scene** | Background blur or a picture from a thumbnail library (six bundled, add your own); **auto-framing** that keeps you centred; how many people to follow (1–4); mirror and flip; a **name badge** with name and title, whose design you control (five styles, title below or on one line, six positions, size, edge distance, colour, panel opacity, any installed font, bold and capitals); a corner **logo** |
@@ -218,6 +218,21 @@ The models come from the InsightFace project and are licensed for
 non-commercial research use only; the flag confirms you have read that. Only
 swap in faces you have the right to use. On a Radeon RX 6700 XT the swap adds
 about 30 ms per frame. Without a supported graphics card it does not run.
+
+**Animated photo** uses the same runtime plus the LivePortrait model (MIT
+licensed, about 500 MB):
+
+```sh
+bash scripts/setup-animated-photo.sh   # --remove deletes it
+```
+
+Pick a photo or painting with one clearly visible face; it replaces the camera
+picture and takes over your head turns and expressions. The pose you hold when
+it starts counts as the resting pose; *Reset pose* takes a new one. The model
+redraws the face about 13 times a second on a Radeon RX 6700 XT, while the
+rest of the picture keeps its frame rate. It is written to run on NVIDIA cards
+as well, where it should be faster, but has only been tested on AMD. Only
+animate photos of people who agreed to it.
 
 ## CLI usage
 

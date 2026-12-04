@@ -702,6 +702,7 @@ pub enum Active {
     Sticker(usize),
     Distortion,
     FaceSwap,
+    Portrait,
     Paint,
     Anonymise,
     Trigger(usize),
@@ -774,6 +775,9 @@ pub struct EffectSettings {
     pub face_swap: bool,
     /// Path of the photo whose face is swapped in.
     pub face_swap_source: String,
+    /// Show the photo at `portrait_source`, moving like the person in view.
+    pub portrait: bool,
+    pub portrait_source: String,
     pub paint: usize,
     pub paint_strength: f32,
     pub anonymise: usize,
@@ -838,6 +842,8 @@ impl Default for EffectSettings {
             distortion_strength: 0.6,
             face_swap: false,
             face_swap_source: String::new(),
+            portrait: false,
+            portrait_source: String::new(),
             paint: 0,
             paint_strength: 1.0,
             anonymise: 0,
@@ -911,6 +917,8 @@ impl EffectSettings {
         put("distortion_strength", &self.distortion_strength);
         put("face_swap", &self.face_swap);
         put("face_swap_source", &one_line(&self.face_swap_source));
+        put("portrait", &self.portrait);
+        put("portrait_source", &one_line(&self.portrait_source));
         put("mask", &PAINTS[self.paint].key);
         put("mask_strength", &self.paint_strength);
         put("anonymise", &ANONYMISE[self.anonymise].key);
@@ -1014,6 +1022,11 @@ impl EffectSettings {
             face_swap: flag(&values, "face_swap", false),
             face_swap_source: values
                 .get("face_swap_source")
+                .map(|value| (*value).to_owned())
+                .unwrap_or_default(),
+            portrait: flag(&values, "portrait", false),
+            portrait_source: values
+                .get("portrait_source")
                 .map(|value| (*value).to_owned())
                 .unwrap_or_default(),
             paint: index("mask", &PAINTS.each_ref().map(|c| c.key)),
@@ -1144,6 +1157,9 @@ impl EffectSettings {
         if self.face_swap {
             list.push((Active::FaceSwap, "Face swap".to_owned()));
         }
+        if self.portrait {
+            list.push((Active::Portrait, "Animated photo".to_owned()));
+        }
         if self.paint != 0 && self.paint_strength > ON {
             list.push((Active::Paint, format!("{} paint", PAINTS[self.paint].label)));
         }
@@ -1228,6 +1244,7 @@ impl EffectSettings {
             Active::Sticker(index) => self.stickers[index] = false,
             Active::Distortion => self.distortion = 0,
             Active::FaceSwap => self.face_swap = false,
+            Active::Portrait => self.portrait = false,
             Active::Paint => self.paint = 0,
             Active::Anonymise => self.anonymise = 0,
             Active::Trigger(index) => self.triggers[index] = false,
@@ -1313,7 +1330,7 @@ fn group_of(active: Active) -> Group {
         Active::AutoCorrect | Active::Lights => Group::Lights,
         Active::Beauty => Group::Beauty,
         Active::Sticker(_) => Group::Stickers,
-        Active::Distortion | Active::FaceSwap => Group::Funny,
+        Active::Distortion | Active::FaceSwap | Active::Portrait => Group::Funny,
         Active::Trigger(_) => Group::Magic,
         Active::Paint | Active::Anonymise => Group::Paint,
         Active::Backdrop | Active::AutoFrame | Active::Badge | Active::Logo => Group::Backdrop,
@@ -1326,12 +1343,15 @@ pub struct WorkerStatus {
     pub fps: f32,
     /// `None` when no enabled effect is looking for a face.
     pub face: Option<bool>,
-    pub swap: Swap,
+    pub swap: ModelState,
+    pub portrait: ModelState,
+    /// Pictures per second the animated photo's model manages.
+    pub portrait_fps: f32,
 }
 
-/// What the worker reports about the face swap.
+/// What the worker reports about an effect that runs a model on the GPU.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Swap {
+pub enum ModelState {
     #[default]
     Off,
     /// The optional runtime is not installed.
@@ -1353,15 +1373,26 @@ impl WorkerStatus {
                 "no" => Some(false),
                 _ => None,
             },
-            swap: match values.get("swap").copied() {
-                Some("missing") => Swap::Missing,
-                Some("loading") => Swap::Loading,
-                Some("no-photo") => Swap::NoPhoto,
-                Some("ready") => Swap::Ready,
-                Some("failed") => Swap::Failed,
-                _ => Swap::Off,
-            },
+            swap: ModelState::parse(values.get("swap").copied()),
+            portrait: ModelState::parse(values.get("portrait").copied()),
+            portrait_fps: values
+                .get("portrait_fps")
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(0.0),
         })
+    }
+}
+
+impl ModelState {
+    fn parse(value: Option<&str>) -> Self {
+        match value {
+            Some("missing") => Self::Missing,
+            Some("loading") => Self::Loading,
+            Some("no-photo") => Self::NoPhoto,
+            Some("ready") => Self::Ready,
+            Some("failed") => Self::Failed,
+            _ => Self::Off,
+        }
     }
 }
 
@@ -1383,6 +1414,8 @@ pub struct Session {
     pub hold_text: String,
     /// Changed to ask the worker to measure where the eyes rest on the lens.
     pub eye_calibration: u64,
+    /// Changed to ask the worker to take a new resting pose for the animated photo.
+    pub portrait_rest: u64,
     pub badge_name: String,
     pub badge_title: String,
     pub badge_design: BadgeDesign,
@@ -1402,6 +1435,7 @@ impl Session {
             hold: Hold::Off,
             hold_text: text("hold_text", "Be right back"),
             eye_calibration: 0,
+            portrait_rest: 0,
             badge_name: text("badge_name", ""),
             badge_title: text("badge_title", ""),
             badge_design: BadgeDesign::from_values(values),
@@ -1486,6 +1520,8 @@ pub struct EffectsController {
     pub backdrops: BackdropLibrary,
     /// Chooser for the photo whose face is swapped in.
     pub swap_picker: crate::picker::FilePicker,
+    /// Chooser for the photo that is animated.
+    pub portrait_picker: crate::picker::FilePicker,
     pub fonts: crate::fonts::FontList,
     pub profiles: ProfileStore,
     process: Option<Child>,
@@ -1540,6 +1576,7 @@ impl EffectsController {
                 config_path.with_file_name("backgrounds"),
             ),
             swap_picker: crate::picker::FilePicker::default(),
+            portrait_picker: crate::picker::FilePicker::default(),
             fonts: crate::fonts::FontList::default(),
             profiles: ProfileStore::load(config_path.with_file_name("profiles"), seed_profiles),
             process: None,
@@ -1571,6 +1608,7 @@ impl EffectsController {
         put("hold", &session.hold.key());
         put("hold_text", &one_line(&session.hold_text));
         put("eye_contact_calibrate", &session.eye_calibration);
+        put("portrait_rest", &session.portrait_rest);
         put("badge_name", &one_line(&session.badge_name));
         put("badge_title", &one_line(&session.badge_title));
         out.push_str(&session.badge_design.to_config());
@@ -1971,6 +2009,8 @@ mod tests {
             distortion_strength: 0.25,
             face_swap: true,
             face_swap_source: "/home/me/faces/someone else.jpg".into(),
+            portrait: true,
+            portrait_source: "/home/me/faces/a painting.png".into(),
             paint: 3,
             paint_strength: 0.5,
             anonymise: 2,
@@ -2241,5 +2281,19 @@ mod tests {
             None
         );
         assert!(WorkerStatus::parse("garbage").is_none());
+    }
+
+    #[test]
+    fn worker_status_parses_model_states() {
+        let status = WorkerStatus::parse(
+            "fps=30\nface=yes\nswap=loading\nportrait=ready\nportrait_fps=12.5\n",
+        )
+        .unwrap();
+        assert_eq!(status.swap, ModelState::Loading);
+        assert_eq!(status.portrait, ModelState::Ready);
+        assert!((status.portrait_fps - 12.5).abs() < 0.01);
+        // A worker that does not report them yet counts as off.
+        let old = WorkerStatus::parse("fps=30\nface=yes\n").unwrap();
+        assert_eq!((old.swap, old.portrait), (ModelState::Off, ModelState::Off));
     }
 }

@@ -29,7 +29,7 @@ visible in the app's preview only (the panel shows **PREVIEW** rather than
 | --- | --- | --- |
 | Settings | GUI → worker | `key=value` lines in `$XDG_CONFIG_HOME/obsbot-control-center/effects.conf`. Written with write-then-rename; the worker re-reads it when its modification time changes, so edits apply live. Unknown keys and bad values fall back to defaults on both sides. |
 | Frames | worker → GUI | The worker's stdout. Each frame is `b"OBSF"`, little-endian `u32` width and height, then `width × height × 3` RGB bytes. Frames wider than 1280 px are scaled down for the preview. Everything else the worker prints goes to stderr. |
-| Status | worker → GUI | A small `key=value` file written about once a second: `fps`, `frame_ms`, and `face` (`yes`, `no`, or `none` when no enabled effect needs a face). |
+| Status | worker → GUI | A small `key=value` file written about once a second: `fps`, `frame_ms`, `face` (`yes`, `no`, or `none` when no enabled effect needs a face), and for the GPU effects `swap`, `portrait` and `portrait_fps`. |
 
 `output=` and `fps=` in the settings file belong to the GUI (the worker takes
 them as command-line arguments); the worker ignores them.
@@ -95,6 +95,8 @@ Amounts are `0..1` unless noted. Names must match between
 | `lip_color`, `lip_strength` | `none`, `rose`, `red`, `coral`, `berry`, `plum`, `nude` |
 | `stickers` | comma-separated: `sunglasses`, `heart_glasses`, `dog`, `cat`, `bunny`, `moustache`, `crown`, `party_hat`, `top_hat`, `halo`, `horns`, `clown_nose` |
 | `face_swap`, `face_swap_source` | flag; path of the photo whose face is swapped in |
+| `portrait`, `portrait_source` | flag; path of the photo that is shown moving like the person in view |
+| `portrait_rest` | any value; a change makes the next live frame the animated photo's resting pose |
 | `distortion`, `distortion_strength` | `none`, `big_head`, `tiny_face`, `bug_eyes`, `alien`, `big_mouth`, `big_nose`, `chipmunk`, `swirl` |
 | `mask`, `mask_strength` | face paint: `none`, `hero`, `anon`, `clown`, `skull`, `zombie`, `gold`, `freckles` |
 | `anonymise`, `anonymise_style`, `anonymise_amount` | `off`/`eyes`/`face`; `pixel`/`blur`/`bar` |
@@ -130,7 +132,9 @@ detection runs and nothing live leaves the worker. Otherwise:
    scores) and, if needed, the person outline. Each face is paired with its
    own smoothing history, because the tracker may reorder faces.
    Then the **face swap**, on the largest face only, so that everything
-   after applies to the swapped face.
+   after applies to the swapped face. An **animated photo** replaces the
+   picture here: steps 3 to 7 follow the live face or body and do nothing
+   for it, except that hand gestures are still read from the camera.
 3. **Paint on the untouched faces** — skin, teeth, lips, blush, eyes, face
    paint — so make-up follows any later reshaping.
 4. **Reshape** — beauty tweaks and funny distortions for every face
@@ -154,6 +158,9 @@ detection runs and nothing live leaves the worker. Otherwise:
 | `warp.py` | The displacement field, face reshaping and distortions |
 | `faceswap.py` | Face swap: aligns the face, asks the model server, blends the result back inside the face outline; reports `off`, `missing`, `loading`, `no-photo`, `ready` or `failed` as `swap=` in the status file |
 | `swap_server.py` | The swap model itself, run with the optional runtime's Python as a child of the worker; talks over stdin/stdout |
+| `portrait.py` | Animated photo: lays the photo out for the frame, crops the live face for the model server from a thread of its own and blends the newest result into the photo; reports its state as `portrait=` and the model's rate as `portrait_fps=` |
+| `portrait_server.py` | The LivePortrait networks, run like `swap_server.py` |
+| `neural.py` | What the two share: starting a model server, the request/reply protocol, finding the face in a still photo |
 | `masks.py` | Face paint, drawn on a fixed-size canvas so cost does not grow with resolution |
 | `enhance.py` | Auto-correct: measured a few times a second, applied as one lookup table |
 | `framing.py` | Whiteboard straightening and the smoothed auto-framing crop |
@@ -206,6 +213,12 @@ GUI side (`crates/obsbot-gui/src/`):
   (`AutoSleep` in `automation.rs`), and the camera takes about three seconds
   to report a sleep or wake, so `Core` trusts its own command for a few
   seconds before believing the camera again.
+- **A camera that drops off USB can come back under another device node**
+  (`/dev/video0` became `/dev/video1` on the test machine). `Core::tick`
+  looks for it every two seconds while it is gone and, when it is back,
+  restarts the effects worker with the new node: a worker that outlived the
+  camera keeps waiting for the old one. This has not been tried with a real
+  unplug since it was fixed.
 - **Viewer detection** counts other processes of the same user that hold the
   virtual camera open, by reading `/proc/<pid>/fd`. It cannot see other
   users' processes.
@@ -223,6 +236,25 @@ GUI side (`crates/obsbot-gui/src/`):
   precision produced NaNs. One swap is a round trip of about 28 ms on a
   Radeon RX 6700 XT; on the CPU it took about 360 ms, so there is no CPU
   fallback.
+- **The animated photo does not wait for its model.** One picture takes about
+  75 ms on a Radeon RX 6700 XT (motion 6, warping 26, generator 38), so
+  `portrait.py` asks from a thread and the worker shows the newest finished
+  picture at its own frame rate. Only head turn and expression are taken from
+  the live face, relative to a resting pose (the first frame, or the one after
+  *Reset pose*); position and size stay the photo's, and the turn is limited
+  to 35° because the picture tears beyond that. The model's size is fixed
+  (256 pixels in, 512 out), so a smaller output size does not make it faster.
+  `scripts/setup-animated-photo.sh` fetches only LivePortrait's network
+  definitions at a pinned commit, plus the weights; faces are found with
+  MediaPipe instead of LivePortrait's own detector, whose models are not free
+  for commercial use.
+- **AMD and NVIDIA.** The model servers use whatever `torch.cuda` offers: the
+  CUDA build on NVIDIA, the ROCm build on AMD. On ROCm, 3D convolutions are
+  run as a few 2D ones (`sliced_conv3d`), which is several times faster there
+  with the same result; on CUDA they are left alone. Both run in half
+  precision. Nothing has been run on an NVIDIA card yet. `torch.compile`
+  fails on ROCm, and channels-last and MIOpen's exhaustive search made no
+  difference.
 - Eye contact moves pixels, it does not repaint the eye, so it only covers
   small angles: the iris travels at most 0.7 of its radius, and the correction
   fades out when the gaze is far from the lens, the eye closes, or the head
