@@ -553,15 +553,20 @@ impl Core {
         }
 
         // Reconnect / periodic status poll.
-        if self.dev.is_none() && self.last_poll.elapsed() > Duration::from_secs(2) {
-            self.dev = Device::discover().ok();
-            self.last_poll = Instant::now();
-            if self.dev.is_some() {
-                self.error = None;
-                self.connected();
-                if std::mem::take(&mut self.resume_effects) {
-                    if let Some(input) = self.input() {
-                        let _ = self.effects.start(&input, &mut self.preview);
+        if self.dev.is_none() {
+            if self.last_poll.elapsed() > Duration::from_secs(2) {
+                self.dev = Device::discover().ok();
+                self.last_poll = Instant::now();
+                if self.dev.is_some() {
+                    self.error = None;
+                    self.connected();
+                    // The camera may be back under another device node, and a
+                    // worker that outlived it still waits for the old one.
+                    let resume = std::mem::take(&mut self.resume_effects);
+                    if resume || self.effects.enabled {
+                        if let Some(input) = self.input() {
+                            let _ = self.effects.start(&input, &mut self.preview);
+                        }
                     }
                 }
             }
