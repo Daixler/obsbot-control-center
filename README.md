@@ -228,7 +228,10 @@ bash scripts/setup-animated-photo.sh   # --remove deletes it
 
 Pick a photo or painting with one clearly visible face; it replaces the camera
 picture and takes over your head turns and expressions. The pose you hold when
-it starts counts as the resting pose; *Reset pose* takes a new one. The model
+it starts counts as the resting pose; *Reset pose* takes a new one. With *Move
+the upper body too*, the person in the photo also follows you when you lean,
+sway or move closer; they move as one piece, so arms do not move on their own.
+The model
 redraws the face about 13 times a second on a Radeon RX 6700 XT, while the
 rest of the picture keeps its frame rate. It is written to run on NVIDIA cards
 as well, where it should be faster, but has only been tested on AMD. Only

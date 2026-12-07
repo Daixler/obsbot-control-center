@@ -59,6 +59,7 @@ class Settings:
     face_swap_source: str = ""
     portrait: bool = False
     portrait_source: str = ""
+    portrait_body: bool = False
     lip_color: str = "none"
     lip_strength: float = 0.6
     blush: float = 0.0
@@ -125,7 +126,7 @@ _NAME_FIELDS = ("background", "background_path", "look", "eye_color", "lip_color
                 "badge_font", "badge_position", "badge_style", "badge_layout", "badge_accent",
                 "logo", "keystone", "hold", "hold_text", "eye_contact_calibrate", "face_swap_source",
                 "portrait_source", "portrait_rest")
-_FLAG_FIELDS = ("autoframe_on", "badge", "mirror", "flip", "badge_caps", "face_swap", "portrait")
+_FLAG_FIELDS = ("autoframe_on", "badge", "mirror", "flip", "badge_caps", "face_swap", "portrait", "portrait_body")
 _LIST_FIELDS = ("stickers", "triggers")
 
 
@@ -474,7 +475,8 @@ class Effects:
         # An animated photo replaces the camera picture altogether. Nothing that
         # follows the live face or body fits it, so those steps are skipped.
         stand_in = self.portrait.apply(frame, faces[0] if faces else None, settings.portrait,
-                                       settings.portrait_source, settings.portrait_rest)
+                                       settings.portrait_source, settings.portrait_rest,
+                                       settings.portrait_body)
         if stand_in is not None:
             frame = stand_in
             faces = []

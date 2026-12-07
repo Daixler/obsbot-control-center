@@ -809,6 +809,11 @@ fn funny_tab(ui: &mut Ui, settings: &mut EffectSettings, state: FunnyState) {
             state.portrait,
             settings.portrait_source.trim().is_empty(),
         );
+        ui.checkbox(&mut settings.portrait_body, "Move the upper body too")
+            .on_hover_text(
+                "The person in the photo follows you when you lean, sway or move closer. \
+                 They move as one piece; arms do not move on their own.",
+            );
         if state.portrait == ModelState::Ready {
             ui.horizontal(|ui| {
                 if ui

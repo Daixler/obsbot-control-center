@@ -100,6 +100,24 @@ def _read(stream, count: int) -> bytes | None:
     return bytes(data)
 
 
+def photo_person(image: np.ndarray, segmenter_model: Path) -> np.ndarray | None:
+    """How much each pixel of a still BGR image belongs to a person, 0 to 1."""
+    if not segmenter_model.is_file():
+        return None
+    import mediapipe as mp
+    options = mp.tasks.vision.ImageSegmenterOptions(
+        base_options=mp.tasks.BaseOptions(model_asset_path=str(segmenter_model)),
+        output_confidence_masks=True, output_category_mask=False)
+    with mp.tasks.vision.ImageSegmenter.create_from_options(options) as segmenter:
+        found = segmenter.segment(mp.Image(
+            image_format=mp.ImageFormat.SRGB,
+            data=np.ascontiguousarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))))
+    if not found.confidence_masks:
+        return None
+    mask = found.confidence_masks[0].numpy_view()
+    return cv2.resize(mask, (image.shape[1], image.shape[0]), interpolation=cv2.INTER_LINEAR)
+
+
 def photo_landmarks(image: np.ndarray, landmark_model: Path | None) -> np.ndarray | None:
     """Pixel landmarks of the one face in a still BGR image, if there is one."""
     if landmark_model is None:

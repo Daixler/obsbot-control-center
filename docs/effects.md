@@ -96,6 +96,7 @@ Amounts are `0..1` unless noted. Names must match between
 | `stickers` | comma-separated: `sunglasses`, `heart_glasses`, `dog`, `cat`, `bunny`, `moustache`, `crown`, `party_hat`, `top_hat`, `halo`, `horns`, `clown_nose` |
 | `face_swap`, `face_swap_source` | flag; path of the photo whose face is swapped in |
 | `portrait`, `portrait_source` | flag; path of the photo that is shown moving like the person in view |
+| `portrait_body` | flag; the person in the photo also follows where the live person moves in the frame |
 | `portrait_rest` | any value; a change makes the next live frame the animated photo's resting pose |
 | `distortion`, `distortion_strength` | `none`, `big_head`, `tiny_face`, `bug_eyes`, `alien`, `big_mouth`, `big_nose`, `chipmunk`, `swirl` |
 | `mask`, `mask_strength` | face paint: `none`, `hero`, `anon`, `clown`, `skull`, `zombie`, `gold`, `freckles` |
@@ -242,7 +243,15 @@ GUI side (`crates/obsbot-gui/src/`):
   picture at its own frame rate. Only head turn and expression are taken from
   the live face, relative to a resting pose (the first frame, or the one after
   *Reset pose*); position and size stay the photo's, and the turn is limited
-  to 35° because the picture tears beyond that. The model's size is fixed
+  to 35° because the picture tears beyond that.
+  With `portrait_body`, the person is cut out of the photo once (the selfie
+  segmenter; the whole photo if it finds nobody) and the gap behind them is
+  filled in roughly. Every frame, the shift and growth of the live face crop
+  since the resting pose then lean, slide and enlarge that cut-out over the
+  filled photo, anchored at the bottom edge so no gap opens there. This is
+  done on the finished picture rather than in the model, whose square around
+  the head is too small to move in; arms therefore only move with the body.
+  The model's size is fixed
   (256 pixels in, 512 out), so a smaller output size does not make it faster.
   `scripts/setup-animated-photo.sh` fetches only LivePortrait's network
   definitions at a pinned commit, plus the weights; faces are found with

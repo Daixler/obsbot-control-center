@@ -8,6 +8,7 @@ picture the model has finished.
 
 from __future__ import annotations
 
+import math
 import threading
 from pathlib import Path
 
@@ -15,7 +16,7 @@ import cv2
 import numpy as np
 
 from landmarks import Face
-from neural import Helper, photo_landmarks
+from neural import Helper, photo_landmarks, photo_person
 
 INPUT = 256
 OUTPUT = 512
@@ -27,6 +28,33 @@ CROP_POINTS = [234, 454, 152, 9, 105, 334]
 # live face; the values the model was trained with.
 PHOTO_CROP = (2.3, 0.125)
 LIVE_CROP = (2.2, 0.1)
+# Upper body tracking: how much of the live movement the person in the photo
+# follows, the furthest they shift in widths of the face crop, and the most
+# they grow or shrink. The limits are approached gently.
+BODY_GAIN = 0.8
+BODY_SHIFT = 0.45
+BODY_ZOOM = math.log(1.4)
+# How much of each new measurement is taken; the rest damps landmark jitter.
+BODY_BLEND = 0.35
+# A sideways move first leans the person over, up to this slant, and slides
+# them only beyond that: leaning keeps the bottom edge of the photo in place.
+BODY_LEAN = 0.12
+STILL = (0.0, 0.0, 1.0)
+
+
+def body_move(rest: tuple[np.ndarray, float], now: tuple[np.ndarray, float]) -> tuple[float, float, float]:
+    """Shift (right, down, in crop widths) and enlargement of the upper body.
+
+    `rest` and `now` are the corner and side of the live face crop at the
+    resting pose and now.
+    """
+    (rest_corner, rest_side), (corner, side) = rest, now
+    if rest_side <= 0.0 or side <= 0.0:
+        return STILL
+    shift = ((corner + side / 2.0) - (rest_corner + rest_side / 2.0)) / rest_side * BODY_GAIN
+    right, down = (BODY_SHIFT * math.tanh(float(value) / BODY_SHIFT) for value in shift)
+    zoom = math.exp(BODY_ZOOM * math.tanh(math.log(side / rest_side) / BODY_ZOOM))
+    return right, down, zoom
 
 
 def crop_square(pts: np.ndarray, scale: float, lift: float) -> tuple[np.ndarray, float]:
@@ -90,11 +118,20 @@ def fit_photo(photo: np.ndarray, pts: np.ndarray, width: int, height: int) -> tu
 class Stage:
     """A photo laid out for the frame, and where the model's picture goes on it."""
 
-    def __init__(self, photo: np.ndarray, pts: np.ndarray, width: int, height: int):
+    def __init__(self, photo: np.ndarray, pts: np.ndarray, width: int, height: int,
+                 segmenter_model: Path | None = None):
         self.canvas, scale, corner = fit_photo(photo, pts, width, height)
+        photo_box = (corner, corner + np.array(photo.shape[1::-1]) * scale)
         pts = pts * scale + corner
         self.crop = take_crop(self.canvas, pts, *PHOTO_CROP)
         corner, side = crop_square(pts, *PHOTO_CROP)
+        self.face = corner + side / 2.0
+        self.side = side
+        self.segmenter_model = segmenter_model
+        self.photo_box = photo_box
+        # The person as a layer and the photo without them, made on first use.
+        self.person: np.ndarray | None = None
+        self.backdrop: np.ndarray | None = None
         k = side / OUTPUT
         x0, y0 = np.maximum(np.floor(corner).astype(int), 0)
         x1 = min(width, int(np.ceil(corner[0] + side)))
@@ -124,6 +161,56 @@ class Stage:
         return frame
 
 
+    def _cut_out(self) -> None:
+        """Separate the person from the photo, so they can be moved over it."""
+        height, width = self.canvas.shape[:2]
+        mask = photo_person(self.canvas, self.segmenter_model) if self.segmenter_model else None
+        x, y = (int(np.clip(value, 0, limit - 1)) for value, limit in zip(self.face, (width, height)))
+        if mask is None or mask[y, x] < 0.5:
+            # No person found (a drawing, say): move the whole photo instead.
+            (x0, y0), (x1, y1) = (np.clip(np.round(point).astype(int), 0, (width, height)) for point in self.photo_box)
+            mask = np.zeros((height, width), np.float32)
+            mask[y0:y1, x0:x1] = 1.0
+        mask = np.clip((mask - 0.12) / 0.78, 0.0, 1.0).astype(np.float32)
+        self.person = cv2.GaussianBlur(mask, (0, 0), 2.0)
+        # Fill the place the person leaves with what surrounds it, at low
+        # resolution and blurred: it only shows in slivers beside them.
+        small = (width // 4, height // 4)
+        hole = cv2.dilate((cv2.resize(mask, small, interpolation=cv2.INTER_AREA) > 0.05).astype(np.uint8),
+                          np.ones((9, 9), np.uint8))
+        if hole.all():
+            fill = cv2.resize(self.canvas, small, interpolation=cv2.INTER_AREA)
+        else:
+            fill = cv2.inpaint(cv2.resize(self.canvas, small, interpolation=cv2.INTER_AREA), hole, 4,
+                               cv2.INPAINT_TELEA)
+        fill = cv2.resize(cv2.GaussianBlur(fill, (0, 0), 2.5), (width, height), interpolation=cv2.INTER_LINEAR)
+        cover = cv2.resize(cv2.GaussianBlur(hole.astype(np.float32), (0, 0), 2.0), (width, height),
+                           interpolation=cv2.INTER_LINEAR)[..., None]
+        self.backdrop = (fill * cover + self.canvas * (1.0 - cover)).astype(np.uint8)
+
+    def move(self, frame: np.ndarray, move: tuple[float, float, float]) -> np.ndarray:
+        """`frame` (a composed canvas) with the person shifted and enlarged by `move`."""
+        right, down, zoom = move
+        if abs(right) < 1e-3 and abs(down) < 1e-3 and abs(zoom - 1.0) < 1e-3:
+            return frame
+        if self.person is None:
+            self._cut_out()
+        height, width = frame.shape[:2]
+        # Enlarge about the point at the bottom edge below the face, lean
+        # about the bottom edge, then slide.
+        reach = max(height - float(self.face[1]), 0.3 * height)
+        shift = right * self.side
+        lean = float(np.clip(shift / reach, -BODY_LEAN, BODY_LEAN))
+        slide = shift - lean * reach
+        matrix = np.array([
+            [zoom, -lean * zoom, float(self.face[0]) * (1.0 - zoom) + lean * zoom * height + slide],
+            [0.0, zoom, height * (1.0 - zoom) + down * self.side]], np.float32)
+        size = (width, height)
+        moved = cv2.warpAffine(frame, matrix, size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        alpha = cv2.warpAffine(self.person, matrix, size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        return cv2.blendLinear(moved, self.backdrop, alpha, 1.0 - alpha)
+
+
 class Portrait:
     """States: `off`, `missing` (no runtime), `loading`, `no-photo`, `ready`, `failed`."""
 
@@ -143,6 +230,11 @@ class Portrait:
         self.thread: threading.Thread | None = None
         self.generation = 0
         self.rest = ""
+        # Upper body tracking: where the live face was at the resting pose,
+        # what that pose belongs to, and the current move.
+        self.body_rest: tuple[np.ndarray, float] | None = None
+        self.body_key: tuple[int, str] | None = None
+        self.body_move = STILL
         self.job: np.ndarray | None = None
         self.result: tuple[int, np.ndarray] | None = None
         self.broken = False
@@ -212,7 +304,8 @@ class Portrait:
         if photo is not None:
             pts = photo_landmarks(photo, self.landmark_model)
             if pts is not None:
-                stage = Stage(photo, pts, self.width, self.height)
+                segmenter = self.landmark_model.parent / "selfie_segmenter.tflite"
+                stage = Stage(photo, pts, self.width, self.height, segmenter)
         with self.lock:
             self.stage = stage
             self.generation += 1
@@ -230,9 +323,30 @@ class Portrait:
         self.failed = True
         self.state = "failed"
 
+    def _follow(self, face: Face | None, body: bool, rest: str) -> tuple[float, float, float]:
+        """How the person in the photo is moved for where the live face is now."""
+        if not body:
+            # Start from where the person is when tracking is switched on.
+            self.body_rest, self.body_move = None, STILL
+            return STILL
+        key = (self.generation, rest)
+        if key != self.body_key:
+            self.body_key, self.body_rest, self.body_move = key, None, STILL
+        if face is not None:
+            square = crop_square(face.pts, *LIVE_CROP)
+            if self.body_rest is None:
+                self.body_rest = square
+            aim = body_move(self.body_rest, square)
+            self.body_move = tuple(old + (new - old) * BODY_BLEND for old, new in zip(self.body_move, aim))
+        return self.body_move
+
     def apply(self, frame: np.ndarray, face: Face | None, enabled: bool, source: str,
-              rest: str) -> np.ndarray | None:
-        """The frame to show instead of the camera picture, or `None` to keep it."""
+              rest: str, body: bool = False) -> np.ndarray | None:
+        """The frame to show instead of the camera picture, or `None` to keep it.
+
+        With `body`, the person in the photo also follows where the live
+        person moves in the frame, not just how they turn their head.
+        """
         if not enabled:
             if self.helper.running:
                 self.close()
@@ -272,4 +386,4 @@ class Portrait:
             result = self.result
             current = self.generation
         picture = result[1] if result is not None and result[0] == current else None
-        return self._show(picture)
+        return self.stage.move(self._show(picture), self._follow(face, body, rest))

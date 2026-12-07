@@ -778,6 +778,8 @@ pub struct EffectSettings {
     /// Show the photo at `portrait_source`, moving like the person in view.
     pub portrait: bool,
     pub portrait_source: String,
+    /// Let the person in the photo follow where the live person moves.
+    pub portrait_body: bool,
     pub paint: usize,
     pub paint_strength: f32,
     pub anonymise: usize,
@@ -844,6 +846,7 @@ impl Default for EffectSettings {
             face_swap_source: String::new(),
             portrait: false,
             portrait_source: String::new(),
+            portrait_body: false,
             paint: 0,
             paint_strength: 1.0,
             anonymise: 0,
@@ -919,6 +922,7 @@ impl EffectSettings {
         put("face_swap_source", &one_line(&self.face_swap_source));
         put("portrait", &self.portrait);
         put("portrait_source", &one_line(&self.portrait_source));
+        put("portrait_body", &self.portrait_body);
         put("mask", &PAINTS[self.paint].key);
         put("mask_strength", &self.paint_strength);
         put("anonymise", &ANONYMISE[self.anonymise].key);
@@ -1029,6 +1033,7 @@ impl EffectSettings {
                 .get("portrait_source")
                 .map(|value| (*value).to_owned())
                 .unwrap_or_default(),
+            portrait_body: flag(&values, "portrait_body", false),
             paint: index("mask", &PAINTS.each_ref().map(|c| c.key)),
             paint_strength: unit("mask_strength", defaults.paint_strength),
             anonymise: index("anonymise", &ANONYMISE.each_ref().map(|c| c.key)),
@@ -2011,6 +2016,7 @@ mod tests {
             face_swap_source: "/home/me/faces/someone else.jpg".into(),
             portrait: true,
             portrait_source: "/home/me/faces/a painting.png".into(),
+            portrait_body: true,
             paint: 3,
             paint_strength: 0.5,
             anonymise: 2,
