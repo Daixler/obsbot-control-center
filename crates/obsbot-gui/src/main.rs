@@ -362,7 +362,9 @@ impl Core {
         }
         core.set_window_open(window_open);
 
-        // Start-up profile, then effects if asked for.
+        // Start-up profile, then the virtual camera if asked for. It starts
+        // even with no effect switched on, so that apps reading it get a
+        // picture again after the control center was restarted.
         let input = core.input();
         if !core.app.startup_profile.is_empty() {
             let name = core.app.startup_profile.clone();
@@ -372,7 +374,7 @@ impl Core {
                 let _ = core.effects.save();
             }
         }
-        if core.app.start_effects && core.effects.wants_worker() {
+        if core.app.start_effects {
             if let Some(input) = &input {
                 let _ = core.effects.start(input, &mut core.preview);
             }

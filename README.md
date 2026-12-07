@@ -145,7 +145,7 @@ either is on. The message is set under **App → Away message**.
 **Always ready.** In the **App** panel:
 
 - *Start with* a chosen profile, so yesterday's effects never follow you into
-  a call, and optionally switch effects on at start.
+  a call, and optionally start the virtual camera with the app.
 - *Keep running when the window is closed* (on by default) leaves the app in
   the tray; a click on the tray icon brings the window back. The tray menu
   switches profiles and toggles effects, *Be right back*, *Freeze* and privacy

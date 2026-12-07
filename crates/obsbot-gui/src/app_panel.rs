@@ -47,7 +47,11 @@ pub fn show(ui: &mut Ui, app: &mut AppSettings, effects: &mut EffectsController,
                 ui,
                 "Pick a work profile here and you never join a call with yesterday's effects.",
             );
-            switch_row(ui, "Switch effects on at start", &mut app.start_effects);
+            switch_row(
+                ui,
+                "Start the virtual camera with the app",
+                &mut app.start_effects,
+            );
             switch_row(
                 ui,
                 "Keep running when the window is closed",
