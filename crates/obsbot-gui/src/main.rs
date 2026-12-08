@@ -1176,6 +1176,31 @@ impl Core {
                             .color(TEXT_MUTED),
                         );
                     });
+                    // Privacy mode sits here so it is one click away on every panel.
+                    if connected {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let sleeping = self.state.sleeping;
+                            let button = if sleeping {
+                                egui::Button::new(
+                                    RichText::new("▶  Wake camera")
+                                        .strong()
+                                        .color(Color32::from_rgb(40, 26, 8)),
+                                )
+                                .fill(WARNING)
+                            } else {
+                                egui::Button::new(RichText::new("🔒  Enter privacy mode").strong())
+                                    .stroke(Stroke::new(1.0_f32, ACCENT))
+                            };
+                            let tip = if sleeping {
+                                "Privacy mode is active: the camera is asleep"
+                            } else {
+                                "Put the camera to sleep"
+                            };
+                            if ui.add(button).on_hover_text(tip).clicked() {
+                                self.set_sleep(!sleeping);
+                            }
+                        });
+                    }
                 });
             });
 
@@ -1208,26 +1233,6 @@ impl Core {
                 });
             ui.add_space(10.0);
         }
-
-        let sleeping = self.state.sleeping;
-        if ui
-            .add_sized(
-                [ui.available_width(), 38.0],
-                egui::Button::new(
-                    RichText::new(if sleeping {
-                        "▶  Wake camera"
-                    } else {
-                        "🔒  Enter privacy mode"
-                    })
-                    .strong(),
-                )
-                .selected(sleeping),
-            )
-            .clicked()
-        {
-            self.set_sleep(!sleeping);
-        }
-        ui.add_space(10.0);
 
         section(ui, "🎬", "Gimbal", |ui| {
             ui.columns(3, |cols| {

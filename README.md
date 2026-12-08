@@ -141,6 +141,8 @@ running only when the virtual camera is set up.
 **Stepping away.** *Be right back* and *Freeze*, above the preview, replace
 your picture with an away card or the last frame. Nothing live is sent while
 either is on. The message is set under **App → Away message**.
+*Enter privacy mode*, in the connection card at the top of every panel, puts
+the camera itself to sleep; the same button wakes it.
 
 **Always ready.** In the **App** panel:
 
