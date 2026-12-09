@@ -1,17 +1,27 @@
-# OBSBOT Linux Control Center
+# OBSBOT Control Center
 
-Native Linux control for the **OBSBOT Tiny 2 Lite** webcam (and closely
-related Tiny 2 family models): gimbal, presets, AI tracking, image tuning —
-the features OBSBOT Center provides on Windows/macOS, without OBSBOT Center.
+Camera control, live effects and a virtual camera for the **OBSBOT Tiny 2
+Lite** webcam (and closely related Tiny 2 family models).
 
-No kernel driver needed: video streams through the standard `uvcvideo`
-driver; this project drives everything else over V4L2 controls and the
-camera's UVC extension unit (see [docs/protocol.md](docs/protocol.md)).
+- **Linux:** gimbal, presets, AI tracking and image tuning — the features
+  OBSBOT Center provides on Windows/macOS, without OBSBOT Center — plus the
+  effects and the virtual camera.
+- **Windows:** the effects and the virtual camera, with any webcam. Camera
+  control is not available there; see
+  [Windows](#windows-effects-and-virtual-camera).
+
+On Linux no kernel driver is needed: video streams through the standard
+`uvcvideo` driver; this project drives everything else over V4L2 controls and
+the camera's UVC extension unit (see [docs/protocol.md](docs/protocol.md)).
+
+This repository is a fork of
+[plasticparticle/obsbot-webcam-linux-driver](https://github.com/plasticparticle/obsbot-webcam-linux-driver)
+that adds the Windows support.
 
 ## Important: unofficial third-party software
 
 > [!CAUTION]
-> **This is unofficial third-party software.** OBSBOT Linux Control Center is
+> **This is unofficial third-party software.** OBSBOT Control Center is
 > an independent community project. It is not affiliated with, endorsed,
 > sponsored, supported, or approved by OBSBOT.
 
@@ -34,6 +44,7 @@ security-critical, privacy-critical, or production use.
 - **`obsbotctl`** — CLI: every feature, scriptable.
 - **`obsbot-control-center`** — native GUI (egui): live preview, gimbal
   pad, presets, AI tracking, image settings. No webview, no local server.
+- **`obsbot-vcam`** — the virtual camera for Windows and its set-up tool.
 
 ## Build
 
@@ -42,8 +53,9 @@ cargo build --release
 # binaries: target/release/obsbotctl, target/release/obsbot-control-center
 ```
 
-Requires only a Rust toolchain; the GUI needs the usual desktop GL/Wayland
-or X11 libraries at runtime.
+On Linux this requires only a Rust toolchain; the GUI needs the usual desktop
+GL/Wayland or X11 libraries at runtime. For Windows see
+[below](#windows-effects-and-virtual-camera).
 
 ## Virtual camera and effects
 
@@ -143,8 +155,10 @@ or later for the effects.
 ```powershell
 scripts\setup-effects.ps1                 # effects runtime
 cargo build --release
-targetelease\obsbot-vcam.exe install --all-users   # once, as administrator
-targetelease\obsbot-control-center.exe
+target
+elease\obsbot-vcam.exe install --all-users   # once, as administrator
+target
+elease\obsbot-control-center.exe
 ```
 
 Then pick **OBSBOT Virtual Camera** in your video app. While the effects are
@@ -165,7 +179,8 @@ not running the camera shows a dark picture.
   start it again, or run `obsbotctl app show`, to get the window back.
   Starting at login and sleeping on screen lock are Linux-only too.
 - `obsbotctl app …` works as on Linux, for shortcuts.
-- Without the control center, `scriptsun-effects.ps1` runs the effects from
+- Without the control center, `scripts
+un-effects.ps1` runs the effects from
   a settings file (`%APPDATA%\obsbot-control-center\effects.conf`, re-read
   whenever it is saved; the keys are in [`docs/effects.md`](docs/effects.md)).
 
