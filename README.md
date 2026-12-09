@@ -174,10 +174,12 @@ not running the camera shows a dark picture.
 - Python from the Microsoft Store has its own camera switch under
   **Settings → Privacy & security → Camera**; if it is off, the effects
   wait for the input camera forever.
-- There is no tray icon on Windows yet, so the app ends when its window is
-  closed unless *Keep running when the window is closed* is switched on;
-  start it again, or run `obsbotctl app show`, to get the window back.
-  Starting at login and sleeping on screen lock are Linux-only too.
+- The tray icon sits in the notification area (Windows may tuck it into the
+  overflow behind the `^` arrow; drag it out to keep it visible). A click
+  opens the window, a right-click gives the menu with profiles, *Effects*,
+  *Be right back*, *Freeze picture* and *Quit*.
+- Starting at login and sleeping on screen lock are Linux-only for now;
+  `obsbot-control-center --background` starts in the tray.
 - `obsbotctl app …` works as on Linux, for shortcuts.
 - Without the control center, `scripts
 un-effects.ps1` runs the effects from

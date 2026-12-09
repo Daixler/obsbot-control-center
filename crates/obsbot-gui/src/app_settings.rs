@@ -39,8 +39,12 @@ impl AppSettings {
                 .map(|value| (*value).to_owned())
                 .unwrap_or_default(),
             start_effects: flag(&values, "start_effects", false),
-            // Without a tray icon a closed window would leave no way back in.
-            keep_running: flag(&values, "keep_running", cfg!(target_os = "linux")),
+            // Only where there is a tray icon to come back from.
+            keep_running: flag(
+                &values,
+                "keep_running",
+                cfg!(any(target_os = "linux", windows)),
+            ),
             restore_camera: flag(&values, "restore_camera", true),
             sleep_on_lock: flag(&values, "sleep_on_lock", false),
             sleep_when_unused: flag(&values, "sleep_when_unused", false),
@@ -113,7 +117,10 @@ mod tests {
         let mut settings = AppSettings::from_file(path.clone());
         assert!(settings.restore_camera && !settings.start_effects);
         // Staying in the background needs a tray icon to come back from.
-        assert_eq!(settings.keep_running, cfg!(target_os = "linux"));
+        assert_eq!(
+            settings.keep_running,
+            cfg!(any(target_os = "linux", windows))
+        );
         assert!(settings.startup_profile.is_empty());
         settings.startup_profile = "Meeting".into();
         settings.keep_running = false;
