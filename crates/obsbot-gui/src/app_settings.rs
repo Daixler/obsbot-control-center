@@ -74,7 +74,16 @@ impl AppSettings {
     }
 }
 
+/// What the login entry runs: this program, started in the tray.
+fn login_command() -> std::io::Result<String> {
+    Ok(format!(
+        "\"{}\" --background",
+        std::env::current_exe()?.display()
+    ))
+}
+
 /// The XDG autostart entry that launches the app in the tray at login.
+#[cfg(not(windows))]
 fn autostart_file() -> PathBuf {
     config_dir()
         .parent()
@@ -82,11 +91,13 @@ fn autostart_file() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("obsbot-control-center.desktop"))
 }
 
+#[cfg(not(windows))]
 pub fn starts_at_login() -> bool {
     autostart_file().is_file()
 }
 
 /// Create or remove the autostart entry.
+#[cfg(not(windows))]
 pub fn set_start_at_login(enabled: bool) -> std::io::Result<()> {
     let file = autostart_file();
     if !enabled {
@@ -95,15 +106,106 @@ pub fn set_start_at_login(enabled: bool) -> std::io::Result<()> {
             _ => Ok(()),
         };
     }
-    let exe = std::env::current_exe()?;
     let entry = format!(
         "[Desktop Entry]\nType=Application\nName=OBSBOT Control Center\n\
          Comment=Camera control and effects, started in the tray\n\
-         Exec=\"{}\" --background\nIcon=camera-web\nTerminal=false\n\
+         Exec={}\nIcon=camera-web\nTerminal=false\n\
          X-GNOME-Autostart-enabled=true\n",
-        exe.display()
+        login_command()?
     );
     write_atomically(&file, &entry)
+}
+
+/// On Windows the entry is a value under the user's `Run` key: programs
+/// listed there start when the user signs in. No administrator needed.
+#[cfg(windows)]
+mod run_key {
+    use std::io;
+    use windows::core::{w, HSTRING, PCWSTR};
+    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, WIN32_ERROR};
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegGetValueW, RegSetValueExW, HKEY,
+        HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_SZ,
+    };
+
+    const KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
+    pub const NAME: &str = "OBSBOT Control Center";
+
+    fn check(code: WIN32_ERROR) -> io::Result<()> {
+        if code.is_ok() {
+            Ok(())
+        } else {
+            Err(io::Error::from_raw_os_error(code.0 as i32))
+        }
+    }
+
+    pub fn exists(name: &str) -> bool {
+        let name = HSTRING::from(name);
+        unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                KEY,
+                &name,
+                RRF_RT_REG_SZ,
+                None,
+                None,
+                None,
+            )
+        }
+        .is_ok()
+    }
+
+    /// Write the command to run at login, or remove it with `None`.
+    pub fn set(name: &str, command: Option<&str>) -> io::Result<()> {
+        let name = HSTRING::from(name);
+        let mut key = HKEY::default();
+        check(unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                KEY,
+                0,
+                PCWSTR::null(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_SET_VALUE,
+                None,
+                &mut key,
+                None,
+            )
+        })?;
+        let result = match command {
+            Some(command) => {
+                let wide: Vec<u8> = command
+                    .encode_utf16()
+                    .chain([0])
+                    .flat_map(u16::to_le_bytes)
+                    .collect();
+                check(unsafe { RegSetValueExW(key, &name, 0, REG_SZ, Some(&wide)) })
+            }
+            None => match unsafe { RegDeleteValueW(key, &name) } {
+                code if code == ERROR_FILE_NOT_FOUND => Ok(()),
+                code => check(code),
+            },
+        };
+        unsafe {
+            let _ = RegCloseKey(key);
+        }
+        result
+    }
+}
+
+#[cfg(windows)]
+pub fn starts_at_login() -> bool {
+    run_key::exists(run_key::NAME)
+}
+
+/// Create or remove the autostart entry.
+#[cfg(windows)]
+pub fn set_start_at_login(enabled: bool) -> std::io::Result<()> {
+    if enabled {
+        run_key::set(run_key::NAME, Some(&login_command()?))
+    } else {
+        run_key::set(run_key::NAME, None)
+    }
 }
 
 #[cfg(test)]
@@ -129,5 +231,25 @@ mod tests {
         settings.save().unwrap();
         assert_eq!(AppSettings::from_file(path.clone()), settings);
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn the_login_command_starts_this_program_in_the_tray() {
+        let command = login_command().unwrap();
+        assert!(command.starts_with('"') && command.ends_with("\" --background"));
+    }
+
+    /// Uses a value name of its own, so the user's real setting is untouched.
+    #[cfg(windows)]
+    #[test]
+    fn the_login_entry_can_be_written_and_removed() {
+        let name = format!("OBSBOT Control Center test {}", std::process::id());
+        assert!(!run_key::exists(&name));
+        run_key::set(&name, Some(r#""C:\somewhere\app.exe" --background"#)).unwrap();
+        assert!(run_key::exists(&name));
+        run_key::set(&name, None).unwrap();
+        assert!(!run_key::exists(&name));
+        // Removing what is not there is fine.
+        run_key::set(&name, None).unwrap();
     }
 }

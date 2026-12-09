@@ -518,10 +518,9 @@ mod notification_area {
                 icon: None,
                 taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
             }));
-            if !notify(window, NIM_ADD) {
-                let _ = ready.send(None);
-                return;
-            }
+            // Right after signing in the taskbar may not be there yet; the
+            // icon is then added when it announces itself.
+            notify(window, NIM_ADD);
             let _ = ready.send(Some(window.0 as isize));
             let mut message = MSG::default();
             while GetMessageW(&mut message, None, 0, 0).0 > 0 {

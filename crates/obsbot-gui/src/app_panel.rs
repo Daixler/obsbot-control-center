@@ -60,8 +60,8 @@ pub fn show(ui: &mut Ui, app: &mut AppSettings, effects: &mut EffectsController,
                  again or with “obsbotctl app show”.",
                 );
             }
-            // An XDG autostart entry; other systems have no counterpart yet.
-            if cfg!(target_os = "linux") {
+            // An XDG autostart entry on Linux, a `Run` registry value on Windows.
+            if cfg!(any(target_os = "linux", windows)) {
                 let mut login = starts_at_login();
                 if switch_row(ui, "Start in the tray when I log in", &mut login) {
                     if let Err(error) = set_start_at_login(login) {

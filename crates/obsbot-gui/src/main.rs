@@ -397,9 +397,7 @@ impl Core {
                 let _ = core.effects.save();
             }
         }
-        // Elsewhere the worker also draws the plain preview, so it always starts.
-        let start = core.app.start_effects || !cfg!(target_os = "linux");
-        if start && core.effects.wants_worker() {
+        if core.app.start_effects && !core.effects.enabled && core.effects.wants_worker() {
             if let Some(input) = &input {
                 let _ = core.effects.start(input, &mut core.preview);
             }
@@ -587,6 +585,13 @@ impl Core {
     fn set_window_open(&mut self, open: bool) {
         self.window_open = open;
         self.sync_preview();
+        // Where the worker also draws the plain preview it starts with the
+        // window, and only then: a start in the tray leaves the camera off.
+        if open && !cfg!(target_os = "linux") && self.effects.starts_automatically() {
+            if let Some(input) = self.input() {
+                let _ = self.effects.start(&input, &mut self.preview);
+            }
+        }
         if !open {
             // Textures belong to the window that is going away.
             self.preview.forget_texture();

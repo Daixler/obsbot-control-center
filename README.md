@@ -178,8 +178,12 @@ not running the camera shows a dark picture.
   overflow behind the `^` arrow; drag it out to keep it visible). A click
   opens the window, a right-click gives the menu with profiles, *Effects*,
   *Be right back*, *Freeze picture* and *Quit*.
-- Starting at login and sleeping on screen lock are Linux-only for now;
-  `obsbot-control-center --background` starts in the tray.
+- **App → Start in the tray when I log in** adds the app to the programs
+  Windows starts at sign-in (a value under the user's `Run` registry key, no
+  administrator needed). Started that way the camera stays off until you
+  open the window or switch *Effects* on in the tray menu, unless
+  *Switch effects on at start* is set.
+- Sleeping the camera on screen lock is Linux-only for now.
 - `obsbotctl app …` works as on Linux, for shortcuts.
 - Without the control center, `scripts
 un-effects.ps1` runs the effects from
