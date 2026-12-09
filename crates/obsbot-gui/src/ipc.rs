@@ -2,11 +2,9 @@
 
 use crate::commands::{self, Command};
 use obsbot_core::app_ipc;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 /// What the listener knows about the app, kept current by the main loop.
 #[derive(Default)]
@@ -35,27 +33,25 @@ fn check_name(kind: &str, wanted: &str, known: &[String]) -> Result<(), String> 
 
 /// Start listening. Returns `false` when another control center already is.
 pub fn serve(commands: Sender<Command>, status: Arc<Mutex<Shared>>) -> std::io::Result<bool> {
-    let path = app_ipc::socket_path();
     if app_ipc::send("status").is_ok() {
         return Ok(false);
     }
     // No one answered, so any socket file there is left over from a crash.
-    let _ = std::fs::remove_file(&path);
-    let listener = UnixListener::bind(&path)?;
+    let listener = app_ipc::Listener::bind()?;
     std::thread::Builder::new()
         .name("app-commands".into())
-        .spawn(move || {
-            for stream in listener.incoming().flatten() {
-                answer(stream, &commands, &status);
+        .spawn(move || loop {
+            match listener.accept() {
+                Ok(stream) => answer(stream, &commands, &status),
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(200)),
             }
         })?;
     Ok(true)
 }
 
-fn answer(stream: UnixStream, commands: &Sender<Command>, shared: &Mutex<Shared>) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+fn answer(stream: impl Read + Write, commands: &Sender<Command>, shared: &Mutex<Shared>) {
     let mut line = String::new();
-    let mut reader = BufReader::new(&stream);
+    let mut reader = BufReader::new(stream);
     if reader.read_line(&mut line).is_err() {
         return;
     }
@@ -86,14 +82,14 @@ fn answer(stream: UnixStream, commands: &Sender<Command>, shared: &Mutex<Shared>
             }
         }
     };
-    let mut stream = &stream;
+    let stream = reader.get_mut();
     let _ = stream.write_all(reply.replace('\n', "; ").as_bytes());
     let _ = stream.write_all(b"\n");
 }
 
 /// Remove the socket file on a clean exit.
 pub fn close() {
-    let _ = std::fs::remove_file(app_ipc::socket_path());
+    app_ipc::close();
 }
 
 #[cfg(test)]

@@ -359,7 +359,19 @@ fn camera_card(ui: &mut Ui, effects: &mut EffectsController, power: &mut bool, r
                     if notice.is_error { WARNING } else { SUCCESS },
                 );
             } else if let (true, Some(status)) = (effects.enabled, effects.status) {
-                if status.face == Some(false) && effects.settings.needs_face() {
+                if status.camera_missing {
+                    message(
+                        ui,
+                        if cfg!(windows) {
+                            "The camera cannot be opened. Close other programs that use it, \
+                             and allow camera access for desktop apps and for Python under \
+                             Settings → Privacy & security → Camera."
+                        } else {
+                            "The camera cannot be opened. Is another program using it?"
+                        },
+                        WARNING,
+                    );
+                } else if status.face == Some(false) && effects.settings.needs_face() {
                     message(
                         ui,
                         "No face in view — face effects appear once you are in frame.",
@@ -475,9 +487,7 @@ fn lut_section(ui: &mut Ui, settings: &mut EffectSettings, luts: &mut LutLibrary
             .clicked()
         {
             let _ = std::fs::create_dir_all(luts.user_dir());
-            let _ = std::process::Command::new("xdg-open")
-                .arg(luts.user_dir())
-                .spawn();
+            crate::conf::open_folder(luts.user_dir());
         }
         if let Some(path) = &selected_user_lut {
             if link(ui, "Remove this LUT").clicked() {
@@ -1145,9 +1155,7 @@ fn background_library(ui: &mut Ui, settings: &mut EffectSettings, library: &mut 
             .clicked()
         {
             let _ = std::fs::create_dir_all(library.user_dir());
-            let _ = std::process::Command::new("xdg-open")
-                .arg(library.user_dir())
-                .spawn();
+            crate::conf::open_folder(library.user_dir());
         }
         if let Some(path) = &removable {
             if link(ui, "Remove this picture").clicked() {

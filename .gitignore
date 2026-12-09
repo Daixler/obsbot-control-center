@@ -1,5 +1,6 @@
 /target/
 /.effects-venv/
+/.face-swap/
 /effects/models/
 __pycache__/
 *.pyc

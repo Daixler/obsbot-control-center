@@ -130,6 +130,45 @@ Clapping needs three quick claps; with your hands close to the camera, fast
 waving can also set it off. The question marks and the idea stars have their
 own colour, and the thundercloud has a sensitivity slider.
 
+## Windows: effects and virtual camera
+
+The effects, the virtual camera and the control center also run on Windows
+10 and 11, with any webcam. Camera control (gimbal, tracking, image
+settings) is Linux-only: on Windows the **Camera** panel offers the choice of
+webcam instead.
+
+Building needs Rust with the Visual Studio C++ Build Tools, and Python 3.10
+or later for the effects.
+
+```powershell
+scripts\setup-effects.ps1                 # effects runtime
+cargo build --release
+targetelease\obsbot-vcam.exe install --all-users   # once, as administrator
+targetelease\obsbot-control-center.exe
+```
+
+Then pick **OBSBOT Virtual Camera** in your video app. While the effects are
+not running the camera shows a dark picture.
+
+- `obsbot-vcam status` shows whether the camera is set up and which cameras
+  programs can see; `obsbot-vcam uninstall --all-users` removes it.
+- `install` without `--all-users` needs no administrator, but apps installed
+  from the Microsoft Store, the new Teams among them, do not see a camera
+  that is set up for one user only.
+- The camera is a DirectShow device, like the OBS virtual camera: browsers,
+  Zoom, Teams and most desktop apps list it, the Windows Camera app does not.
+- Python from the Microsoft Store has its own camera switch under
+  **Settings → Privacy & security → Camera**; if it is off, the effects
+  wait for the input camera forever.
+- There is no tray icon on Windows yet, so the app ends when its window is
+  closed unless *Keep running when the window is closed* is switched on;
+  start it again, or run `obsbotctl app show`, to get the window back.
+  Starting at login and sleeping on screen lock are Linux-only too.
+- `obsbotctl app …` works as on Linux, for shortcuts.
+- Without the control center, `scriptsun-effects.ps1` runs the effects from
+  a settings file (`%APPDATA%\obsbot-control-center\effects.conf`, re-read
+  whenever it is saved; the keys are in [`docs/effects.md`](docs/effects.md)).
+
 ## Everyday use in the office
 
 **Controls only.** *Hide preview*, at the top of the controls column, shrinks
@@ -218,6 +257,20 @@ The models come from the InsightFace project and are licensed for
 non-commercial research use only; the flag confirms you have read that. Only
 swap in faces you have the right to use. On a Radeon RX 6700 XT the swap adds
 about 30 ms per frame. Without a supported graphics card it does not run.
+
+On Windows the runtime is OpenVINO for Intel graphics and ONNX Runtime with
+DirectML for other cards, about 800 MB with the models, in `.face-swap` in
+the checkout:
+
+```powershell
+scripts\setup-face-swap.ps1 -AcceptModelLicense   # -Remove deletes it
+```
+
+A swap that takes longer than a frame does not hold the picture up: the last
+swapped face keeps following your head at the full frame rate and only the
+expression trails behind. On a laptop's Intel Iris Xe one swap takes about a
+quarter of a second, which gives roughly 16 frames a second with the
+expression refreshed about twice a second.
 
 ## CLI usage
 

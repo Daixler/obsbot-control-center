@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import cv2
@@ -75,8 +76,27 @@ def paste(frame: np.ndarray, swapped: np.ndarray, matrix: np.ndarray, pts: np.nd
     region[:] = (face * alpha + region * (1.0 - alpha)).astype(np.uint8)
 
 
+def venv_python(venv: Path) -> Path:
+    """The interpreter of a virtual environment."""
+    if sys.platform == "win32":
+        return venv / "Scripts" / "python.exe"
+    return venv / "bin" / "python"
+
+
 class FaceSwap:
-    """States: `off`, `missing` (no runtime), `loading`, `no-photo`, `ready`, `failed`."""
+    """States: `off`, `missing` (no runtime), `loading`, `no-photo`, `ready`, `failed`.
+
+    The model runs on a thread of its own. A frame waits a moment for its swap;
+    on a slow graphics card it does not arrive in time, and the newest swapped
+    face there is gets pasted on instead. It is stored in the model's aligned
+    crop, so it still follows the head at the full frame rate, and only the
+    expression trails behind.
+    """
+
+    # How long a frame waits for its own swap before an older one is shown.
+    BUDGET_S = 0.045
+    # Pause after a swap that missed the budget, as a multiple of its duration.
+    REST = float(os.environ.get("OBSBOT_SWAP_REST", "1.5"))
 
     def __init__(self, neural_dir: Path | None, landmark_model: Path | None = None):
         self.dir = neural_dir
@@ -87,10 +107,17 @@ class FaceSwap:
         self.source_path = ""
         self.source_sent = False
         self.state = "off"
+        # Shared with the model thread, guarded by `lock`.
+        self.lock = threading.Condition()
+        self.job: np.ndarray | None = None
+        self.busy = False
+        self.broken = False
+        self.finished = 0
+        self.result: np.ndarray | None = None
 
     @property
     def installed(self) -> bool:
-        return (self.dir is not None and (self.dir / "venv/bin/python").is_file()
+        return (self.dir is not None and venv_python(self.dir / "venv").is_file()
                 and all((self.dir / "models" / name).is_file() for name in MODELS))
 
     def _environment(self) -> dict[str, str]:
@@ -108,46 +135,92 @@ class FaceSwap:
         server = Path(__file__).with_name("swap_server.py")
         self.loaded.clear()
         self.source_sent = False
-        self.process = subprocess.Popen(
-            [str(self.dir / "venv/bin/python"), str(server), str(self.dir / "models")],
+        process = subprocess.Popen(
+            [str(venv_python(self.dir / "venv")), str(server), str(self.dir / "models")],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=sys.stderr, env=self._environment())
-        process = self.process
+        with self.lock:
+            self.process = process
+            self.job = None
+            self.busy = False
+            self.broken = False
+            self.result = None
+        threading.Thread(target=self._serve, args=(process,), daemon=True).start()
 
-        def wait_until_loaded() -> None:
-            if process.stdout.read(1) == b"R":
-                self.loaded.set()
-
-        threading.Thread(target=wait_until_loaded, daemon=True).start()
+    def _serve(self, process: subprocess.Popen) -> None:
+        """The model thread: swap whichever crop is waiting, until closed."""
+        if process.stdout.read(1) != b"R":
+            return
+        self.loaded.set()
+        while True:
+            with self.lock:
+                while self.job is None and self.process is process:
+                    self.lock.wait(0.5)
+                if self.process is not process:
+                    return
+                crop, self.job = self.job, None
+                self.busy = True
+            began = time.monotonic()
+            reply = self._ask(process, b"F", crop, TARGET * TARGET * 3)
+            took = time.monotonic() - began
+            if took > self.BUDGET_S:
+                # A graphics card this slow shares its power with the processor,
+                # so swapping without a break would starve the rest of the picture.
+                time.sleep(took * self.REST)
+            with self.lock:
+                self.busy = False
+                if reply is None:
+                    self.broken = True
+                else:
+                    self.result = np.frombuffer(reply, np.uint8).reshape(TARGET, TARGET, 3)[:, :, ::-1]
+                    self.finished += 1
+                self.lock.notify_all()
+            if reply is None:
+                return
 
     def close(self) -> None:
-        if self.process is not None:
+        with self.lock:
+            process, self.process = self.process, None
+            self.job = None
+            self.result = None
+            self.lock.notify_all()
+        if process is not None:
             try:
-                self.process.stdin.close()
-                self.process.terminate()
+                process.stdin.close()
+                process.terminate()
             except OSError:
                 pass
-            self.process = None
         self.loaded.clear()
         self.source_sent = False
 
-    def _read(self, count: int) -> bytes | None:
+    @staticmethod
+    def _read(process: subprocess.Popen, count: int) -> bytes | None:
         data = bytearray()
         while len(data) < count:
-            chunk = self.process.stdout.read(count - len(data))
+            chunk = process.stdout.read(count - len(data))
             if not chunk:
                 return None
             data.extend(chunk)
         return bytes(data)
 
-    def _ask(self, op: bytes, pixels: np.ndarray, reply: int) -> bytes | None:
+    def _ask(self, process: subprocess.Popen, op: bytes, pixels: np.ndarray, reply: int) -> bytes | None:
         try:
-            self.process.stdin.write(op + pixels.tobytes())
-            self.process.stdin.flush()
-            if self._read(1) != b"K":
+            process.stdin.write(op + pixels.tobytes())
+            process.stdin.flush()
+            if self._read(process, 1) != b"K":
                 return None
-            return self._read(reply) if reply else b""
+            return self._read(process, reply) if reply else b""
         except (OSError, ValueError):
             return None
+
+    def _send_source(self, crop: np.ndarray) -> bool:
+        """Give the model a new identity, between two swaps."""
+        with self.lock:
+            self.job = None
+            while self.busy:
+                self.lock.wait(0.5)
+            # Faces swapped so far wear the old identity.
+            self.result = None
+            return self.process is not None and self._ask(self.process, b"S", crop, 0) is not None
 
     def _source_crop(self, path: str) -> np.ndarray | None:
         """The identity photo's face, aligned for the identity model (RGB)."""
@@ -187,7 +260,7 @@ class FaceSwap:
             return
         if self.process is None:
             self._start()
-        if self.process.poll() is not None:
+        if self.process.poll() is not None or self.broken:
             self.close()
             self.failed = True
             self.state = "failed"
@@ -198,7 +271,7 @@ class FaceSwap:
         if source != self.source_path or not self.source_sent:
             self.source_path = source
             crop = self._source_crop(source) if source else None
-            self.source_sent = crop is not None and self._ask(b"S", crop, 0) is not None
+            self.source_sent = crop is not None and self._send_source(crop)
         if not self.source_sent:
             self.state = "no-photo"
             return
@@ -209,11 +282,18 @@ class FaceSwap:
         if matrix is None:
             return
         crop = cv2.warpAffine(frame, matrix, (TARGET, TARGET), flags=cv2.INTER_AREA)
-        reply = self._ask(b"F", np.ascontiguousarray(crop[:, :, ::-1]), TARGET * TARGET * 3)
-        if reply is None:
-            self.close()
-            self.failed = True
-            self.state = "failed"
-            return
-        swapped = np.frombuffer(reply, np.uint8).reshape(TARGET, TARGET, 3)[:, :, ::-1]
-        paste(frame, swapped, matrix, face.pts)
+        with self.lock:
+            if not self.busy and self.job is None:
+                # The model is free: hand it this frame and give it a moment.
+                self.job = np.ascontiguousarray(crop[:, :, ::-1])
+                self.lock.notify_all()
+                before = self.finished
+                deadline = time.monotonic() + self.BUDGET_S
+                while self.finished == before and not self.broken:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0.0:
+                        break
+                    self.lock.wait(remaining)
+            swapped = self.result
+        if swapped is not None:
+            paste(frame, swapped, matrix, face.pts)

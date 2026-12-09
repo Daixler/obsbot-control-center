@@ -167,7 +167,10 @@ fn parse_hex(s: &str) -> Result<u32, String> {
 
 fn main() -> Result<()> {
     // Die quietly when piped into `head` etc. instead of panicking.
-    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL)
+    };
     let cli = Cli::parse();
     if let Command::App { words } = &cli.command {
         // Talks to the app, not the camera, so no device is opened.
@@ -193,7 +196,10 @@ fn main() -> Result<()> {
             println!("zoom:     {}", dev.zoom()?);
             match dev.status() {
                 Ok(s) => {
-                    println!("state:    {}", if s.sleeping { "sleeping" } else { "awake" });
+                    println!(
+                        "state:    {}",
+                        if s.sleeping { "sleeping" } else { "awake" }
+                    );
                     println!(
                         "tracking: {} ({})",
                         s.ai_mode.map_or("unknown", |m| m.label()),
@@ -209,9 +215,16 @@ fn main() -> Result<()> {
             println!("focus:    {}", auto_label(dev.get(ctrl::FOCUS_AUTO)?));
             println!(
                 "exposure: {}",
-                if dev.get(ctrl::AUTO_EXPOSURE)? == 1 { "manual" } else { "auto" }
+                if dev.get(ctrl::AUTO_EXPOSURE)? == 1 {
+                    "manual"
+                } else {
+                    "auto"
+                }
             );
-            println!("wb:       {}", auto_label(dev.get(ctrl::WHITE_BALANCE_AUTO)?));
+            println!(
+                "wb:       {}",
+                auto_label(dev.get(ctrl::WHITE_BALANCE_AUTO)?)
+            );
         }
         Command::Pan { degrees } => dev.set_pan_deg(degrees)?,
         Command::Tilt { degrees } => dev.set_tilt_deg(degrees)?,
@@ -254,7 +267,11 @@ fn main() -> Result<()> {
                     e.pan_deg,
                     e.tilt_deg,
                     e.zoom,
-                    if e.name.is_empty() { String::new() } else { format!("  ({})", e.name) }
+                    if e.name.is_empty() {
+                        String::new()
+                    } else {
+                        format!("  ({})", e.name)
+                    }
                 );
             }
         }
@@ -339,5 +356,9 @@ fn user_slot(slot: u32) -> Result<u32> {
 }
 
 fn auto_label(v: i32) -> &'static str {
-    if v != 0 { "auto" } else { "manual" }
+    if v != 0 {
+        "auto"
+    } else {
+        "manual"
+    }
 }

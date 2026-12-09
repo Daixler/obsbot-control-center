@@ -23,6 +23,19 @@ device exists the worker also publishes to it; otherwise the effects are
 visible in the app's preview only (the panel shows **PREVIEW** rather than
 **LIVE**).
 
+On Windows there is no loopback device. The worker writes each finished
+frame into a named block of shared memory (`effects/wincam.py`), and the
+DirectShow camera in `crates/obsbot-vcam` shows whatever is in it; the layout
+of the block is documented in `crates/obsbot-vcam/src/shared.rs` and both
+sides must agree on it. `--output` then only switches publishing on. Setting
+`OBSBOT_VCAM_LOG` to a file name in the environment of a program that will
+not show the camera makes the camera write down how the two negotiate.
+
+The Windows control center has no camera preview of its own, so there the
+worker runs whenever the window is open, effects or not, and is told which
+webcam to read by its number. `OBSBOT_EFFECTS_INPUT` set to a video file
+makes the control center play that file instead, for work without a camera.
+
 ## The three channels
 
 | Channel | Direction | Format |
@@ -212,6 +225,20 @@ GUI side (`crates/obsbot-gui/src/`):
 - **The anonymiser is not a security feature.** It covers nothing until a
   face is first detected, and other programs reading the camera directly see
   the unfiltered picture.
+- **A slow face swap does not slow the picture.** The model runs on a thread
+  of its own (`FaceSwap._serve`). A frame waits 45 ms for its swap; after
+  that the newest swapped face is pasted instead. It is kept in the model's
+  aligned crop, so it is placed with the current frame's alignment and still
+  follows the head. After a swap that missed the 45 ms the thread rests for
+  1.5 times as long as the swap took (`OBSBOT_SWAP_REST` changes the factor):
+  an integrated graphics chip shares its power budget with the processor, and
+  swapping back to back cut the frame rate from 24 to 6 on an Iris Xe.
+- **The server picks its runtime.** `swap_server.py` uses OpenVINO when it is
+  installed and finds Intel graphics (224 ms a swap on an Iris Xe), else ONNX
+  Runtime (DirectML; 510 ms on the same chip), else PyTorch as on Linux.
+  `scripts\setup-face-swap.ps1` installs the first two into `.face-swap` in
+  the checkout, because Python from the Microsoft Store redirects what it
+  writes under `%LOCALAPPDATA%`.
 - **Face swap runs in its own process.** The model needs PyTorch on the GPU;
   the worker's environment has MediaPipe instead, and loading both into one
   process got it killed on the test machine. `scripts/setup-face-swap.sh`

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/obsbot-core", "crates/obsbot-cli", "crates/obsbot-gui"]
+members = ["crates/obsbot-core", "crates/obsbot-cli", "crates/obsbot-gui", "crates/obsbot-vcam"]
 
 [workspace.package]
 version = "0.1.0"

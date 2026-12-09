@@ -142,8 +142,7 @@ impl PresetEntry {
     pub fn decode(raw: &[u8]) -> Self {
         let pitch = i16::from_le_bytes([raw[4], raw[5]]) as f32 / 100.0;
         let yaw = i16::from_le_bytes([raw[6], raw[7]]) as f32 / 100.0;
-        let name_raw: Vec<u8> =
-            raw[10..].iter().copied().take_while(|&b| b != 0).collect();
+        let name_raw: Vec<u8> = raw[10..].iter().copied().take_while(|&b| b != 0).collect();
         PresetEntry {
             slot: raw[1] as u32,
             tilt_deg: -pitch,
@@ -183,7 +182,11 @@ pub mod frame {
         for &b in data {
             crc ^= b as u16;
             for _ in 0..8 {
-                crc = if crc & 1 != 0 { (crc >> 1) ^ 0xA001 } else { crc >> 1 };
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xA001
+                } else {
+                    crc >> 1
+                };
             }
         }
         crc ^ 0xFFFF
@@ -284,6 +287,22 @@ struct UvcXuControlQuery {
 
 const UVCIOC_CTRL_QUERY: libc::c_ulong = 0xC010_7521;
 
+#[cfg(not(unix))]
+pub(crate) fn xu_io(
+    _file: &std::fs::File,
+    _selector: u8,
+    _query: u8,
+    _data: &mut [u8],
+) -> io::Result<()> {
+    let _ = (
+        UNIT,
+        UVCIOC_CTRL_QUERY,
+        std::mem::size_of::<UvcXuControlQuery>(),
+    );
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(unix)]
 pub(crate) fn xu_io(
     file: &std::fs::File,
     selector: u8,

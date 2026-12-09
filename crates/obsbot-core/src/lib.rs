@@ -4,10 +4,12 @@
 //! controls on `/dev/video*`; the kernel `uvcvideo` driver does the USB work.
 //! Proprietary features (AI tracking, presets, sleep) will be added via UVC
 //! extension unit commands in a later phase.
+//!
+//! Camera control is Linux-only. Elsewhere the crate still builds, so the
+//! control center can offer its effects, but no camera is ever found.
 
 use std::fs::File;
 use std::io;
-use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
 pub mod app_ipc;
@@ -68,7 +70,14 @@ const VIDIOC_QUERYCAP: libc::c_ulong = 0x8068_5600;
 const VIDIOC_G_CTRL: libc::c_ulong = 0xC008_561B;
 const VIDIOC_S_CTRL: libc::c_ulong = 0xC008_561C;
 
+#[cfg(not(unix))]
+fn ioctl<T>(_file: &File, _request: libc::c_ulong, _arg: &mut T) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(unix)]
 fn ioctl<T>(file: &File, request: libc::c_ulong, arg: &mut T) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
     let ret = unsafe { libc::ioctl(file.as_raw_fd(), request as _, arg as *mut T) };
     if ret == -1 {
         Err(io::Error::last_os_error())
@@ -94,7 +103,12 @@ impl Device {
         let card = String::from_utf8_lossy(&cap.card)
             .trim_end_matches('\0')
             .to_string();
-        Ok(Self { file, path, card, seq: std::cell::Cell::new(1) })
+        Ok(Self {
+            file,
+            path,
+            card,
+            seq: std::cell::Cell::new(1),
+        })
     }
 
     /// Find the first video node whose card name contains "OBSBOT".
@@ -187,7 +201,10 @@ impl Device {
     pub fn xu_send(&self, selector: u8, cmd: &[u8]) -> io::Result<()> {
         let len = self.xu_len(selector)?;
         if cmd.len() > len {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "command too long"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "command too long",
+            ));
         }
         let mut buf = vec![0u8; len];
         buf[..cmd.len()].copy_from_slice(cmd);
@@ -206,7 +223,10 @@ impl Device {
     pub fn status(&self) -> io::Result<Status> {
         let raw = self.xu_get(xu::SEL_SIMPLE)?;
         if raw.len() < 0x22 {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "status block too short"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "status block too short",
+            ));
         }
         Ok(Status::decode(&raw))
     }
@@ -302,8 +322,15 @@ impl Device {
     pub fn save_preset(&self, slot: u32, pan: f32, tilt: f32, zoom: f32) -> io::Result<()> {
         check_slot(slot)?;
         let occupied = self.preset_list()?.iter().any(|e| e.slot == slot);
-        let cmd = if occupied { xu::frame::CMD_PRESET_UPDATE } else { xu::frame::CMD_PRESET_ADD };
-        self.send_frame(cmd, &Self::preset_payload(slot, [pan, -tilt, 0.0, zoom], -1000.0))
+        let cmd = if occupied {
+            xu::frame::CMD_PRESET_UPDATE
+        } else {
+            xu::frame::CMD_PRESET_ADD
+        };
+        self.send_frame(
+            cmd,
+            &Self::preset_payload(slot, [pan, -tilt, 0.0, zoom], -1000.0),
+        )
     }
 
     pub fn delete_preset(&self, slot: u32) -> io::Result<()> {
@@ -335,7 +362,10 @@ impl Device {
 
 fn check_slot(slot: u32) -> io::Result<()> {
     if slot > 2 {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "preset slot must be 0-2"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "preset slot must be 0-2",
+        ));
     }
     Ok(())
 }

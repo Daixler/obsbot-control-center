@@ -1,0 +1,36 @@
+[package]
+name = "obsbot-vcam"
+description = "OBSBOT Virtual Camera for Windows (DirectShow source filter)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "obsbot_camera"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "obsbot-vcam"
+path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies]
+# 0.58 links against prebuilt import libraries, so this crate alone also builds
+# with the GNU toolchain, without Visual Studio.
+windows = { version = "0.58", features = [
+    "implement",
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_DirectShow",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_MediaFoundation",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+] }
+windows-core = "0.58"

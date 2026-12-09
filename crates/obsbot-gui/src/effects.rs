@@ -11,7 +11,7 @@ use crate::profiles::ProfileStore;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1327,6 +1327,8 @@ pub struct WorkerStatus {
     /// `None` when no enabled effect is looking for a face.
     pub face: Option<bool>,
     pub swap: Swap,
+    /// The worker cannot open the camera and keeps trying.
+    pub camera_missing: bool,
 }
 
 /// What the worker reports about the face swap.
@@ -1361,6 +1363,7 @@ impl WorkerStatus {
                 Some("failed") => Swap::Failed,
                 _ => Swap::Off,
             },
+            camera_missing: values.get("camera") == Some(&"missing"),
         })
     }
 }
@@ -1610,7 +1613,10 @@ impl EffectsController {
 
     /// True when any effect or session option needs the worker running.
     pub fn wants_worker(&self) -> bool {
-        self.settings.any_active() || self.session.needs_worker()
+        // Only Linux has a preview that reads the camera without the worker.
+        cfg!(all(not(target_os = "linux"), not(test)))
+            || self.settings.any_active()
+            || self.session.needs_worker()
     }
 
     /// Call after any settings edit: saves, and starts the effects camera the
@@ -1778,7 +1784,7 @@ impl EffectsController {
 
         // Release the physical capture stream before the worker opens it.
         preview.pause();
-        let mut command = Command::new(python);
+        let mut command = crate::conf::quiet_command(python);
         command.arg(processor).arg("--preview");
         if let Some(output) = &output {
             command.arg("--output").arg(output);
@@ -1898,6 +1904,17 @@ impl EffectsController {
 }
 
 /// The loopback device other apps read the effects picture from, if set up.
+#[cfg(windows)]
+pub fn find_virtual_camera() -> Option<PathBuf> {
+    use obsbot_camera::registry::{installed, Scope};
+    [Scope::AllUsers, Scope::CurrentUser]
+        .into_iter()
+        .any(|scope| installed(scope).is_some_and(|library| library.is_file()))
+        .then(|| PathBuf::from(obsbot_camera::CAMERA_NAME))
+}
+
+/// The loopback device other apps read the effects picture from, if set up.
+#[cfg(not(windows))]
 pub fn find_virtual_camera() -> Option<PathBuf> {
     let entries = fs::read_dir("/sys/class/video4linux").ok()?;
     for entry in entries.flatten() {
@@ -2241,5 +2258,7 @@ mod tests {
             None
         );
         assert!(WorkerStatus::parse("garbage").is_none());
+        let waiting = WorkerStatus::parse("fps=0.0\nface=none\ncamera=missing\n").unwrap();
+        assert!(waiting.camera_missing && !status.camera_missing);
     }
 }

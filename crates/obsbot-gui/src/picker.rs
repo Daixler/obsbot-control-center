@@ -1,7 +1,7 @@
 //! The desktop's own file chooser, opened without blocking the UI.
 
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 #[derive(Default)]
@@ -17,13 +17,35 @@ fn on_path(program: &str) -> bool {
 impl FilePicker {
     /// Whether a supported chooser (`zenity` or `kdialog`) is installed.
     pub fn available() -> bool {
-        on_path("zenity") || on_path("kdialog")
+        cfg!(windows) || on_path("zenity") || on_path("kdialog")
     }
 
     /// Open the chooser. `patterns` are globs such as `*.cube`.
     pub fn open(&mut self, title: &str, kind: &str, patterns: &[&str]) {
         let globs = patterns.join(" ");
-        let (program, args) = if on_path("zenity") {
+        let (program, args) = if cfg!(windows) {
+            // The system's own dialog, by way of PowerShell.
+            let quoted = |text: &str| text.replace('\'', "''");
+            let script = format!(
+                "[Console]::OutputEncoding = [Text.Encoding]::UTF8; \
+                 Add-Type -AssemblyName System.Windows.Forms; \
+                 $dialog = New-Object System.Windows.Forms.OpenFileDialog; \
+                 $dialog.Title = '{}'; $dialog.Filter = '{}|{}'; \
+                 if ($dialog.ShowDialog() -eq 'OK') {{ [Console]::Out.Write($dialog.FileName) }}",
+                quoted(title),
+                quoted(kind).replace('|', " "),
+                quoted(&patterns.join(";")),
+            );
+            (
+                "powershell",
+                vec![
+                    "-NoProfile".to_owned(),
+                    "-STA".to_owned(),
+                    "-Command".to_owned(),
+                    script,
+                ],
+            )
+        } else if on_path("zenity") {
             (
                 "zenity",
                 vec![
@@ -49,7 +71,7 @@ impl FilePicker {
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
         std::thread::spawn(move || {
-            let output = Command::new(program)
+            let output = crate::conf::quiet_command(program)
                 .args(args)
                 .stdin(Stdio::null())
                 .stderr(Stdio::null())

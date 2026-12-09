@@ -119,14 +119,9 @@ impl Preview {
     }
 }
 
+// Where the camera is never read here, everything after the source is picked is unused.
+#[cfg_attr(not(target_os = "linux"), allow(unreachable_code, unused_variables))]
 fn capture_loop(tx: mpsc::SyncSender<ColorImage>, command_rx: Receiver<PreviewSource>) {
-    use v4l::buffer::Type;
-    use v4l::io::mmap::Stream;
-    use v4l::io::traits::CaptureStream;
-    use v4l::video::capture::Parameters;
-    use v4l::video::Capture;
-    use v4l::FourCC;
-
     let mut source = PreviewSource::Camera;
     loop {
         while let Ok(next) = command_rx.try_recv() {
@@ -148,6 +143,16 @@ fn capture_loop(tx: mpsc::SyncSender<ColorImage>, command_rx: Receiver<PreviewSo
             continue;
         }
         let path = match &source {
+            // Elsewhere the picture always comes from the effects worker.
+            #[cfg(not(target_os = "linux"))]
+            PreviewSource::Camera => {
+                match command_rx.recv() {
+                    Ok(next) => source = next,
+                    Err(_) => return,
+                }
+                continue;
+            }
+            #[cfg(target_os = "linux")]
             PreviewSource::Camera => {
                 let Some(path) = find_obsbot_node() else {
                     match command_rx.recv_timeout(std::time::Duration::from_secs(1)) {
@@ -168,7 +173,20 @@ fn capture_loop(tx: mpsc::SyncSender<ColorImage>, command_rx: Receiver<PreviewSo
                 continue;
             }
         };
+        #[cfg(not(target_os = "linux"))]
+        let run: Result<Option<PreviewSource>, Box<dyn std::error::Error>> = {
+            let _: std::path::PathBuf = path;
+            Ok(None)
+        };
+        #[cfg(target_os = "linux")]
         let run = (|| -> Result<Option<PreviewSource>, Box<dyn std::error::Error>> {
+            use v4l::buffer::Type;
+            use v4l::io::mmap::Stream;
+            use v4l::io::traits::CaptureStream;
+            use v4l::video::capture::Parameters;
+            use v4l::video::Capture;
+            use v4l::FourCC;
+
             let dev = v4l::Device::with_path(&path)?;
             let mut fmt = dev.format()?;
             fmt.width = 1280;
@@ -228,6 +246,7 @@ fn read_stream_frame(frames: &mut impl Read) -> Option<ColorImage> {
     Some(ColorImage::from_rgb([width, height], &rgb))
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn decode_frame(
     bytes: &[u8],
     format: [u8; 4],
@@ -277,6 +296,7 @@ fn decode_frame(
     Some(ColorImage::from_rgb([width, height], &rgb))
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn yuv_to_rgb(y: i32, u: i32, v: i32) -> [u8; 3] {
     let c = y - 16;
     let d = u - 128;
@@ -334,6 +354,7 @@ mod tests {
 }
 
 /// The camera's first video node streams; find it by card name.
+#[cfg(target_os = "linux")]
 fn find_obsbot_node() -> Option<std::path::PathBuf> {
     let mut nodes: Vec<_> = std::fs::read_dir("/dev")
         .ok()?

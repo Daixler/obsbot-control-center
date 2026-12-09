@@ -2345,6 +2345,7 @@ name = "obsbot-core"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "windows 0.58.0",
 ]
 
 [[package]]
@@ -2355,8 +2356,17 @@ dependencies = [
  "image",
  "ksni",
  "obsbot-core",
+ "obsbot-vcam",
  "v4l",
  "winit",
+]
+
+[[package]]
+name = "obsbot-vcam"
+version = "0.1.0"
+dependencies = [
+ "windows 0.58.0",
+ "windows-core 0.58.0",
 ]
 
 [[package]]

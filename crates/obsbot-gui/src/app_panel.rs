@@ -60,10 +60,13 @@ pub fn show(ui: &mut Ui, app: &mut AppSettings, effects: &mut EffectsController,
                  again or with “obsbotctl app show”.",
                 );
             }
-            let mut login = starts_at_login();
-            if switch_row(ui, "Start in the tray when I log in", &mut login) {
-                if let Err(error) = set_start_at_login(login) {
-                    problem = Some(format!("Could not change the login entry: {error}"));
+            // An XDG autostart entry; other systems have no counterpart yet.
+            if cfg!(target_os = "linux") {
+                let mut login = starts_at_login();
+                if switch_row(ui, "Start in the tray when I log in", &mut login) {
+                    if let Err(error) = set_start_at_login(login) {
+                        problem = Some(format!("Could not change the login entry: {error}"));
+                    }
                 }
             }
         },
@@ -91,50 +94,53 @@ pub fn show(ui: &mut Ui, app: &mut AppSettings, effects: &mut EffectsController,
     );
     ui.add_space(10.0);
 
-    card(
-        ui,
-        "🔒",
-        "Automatic privacy",
-        |_| {},
-        |ui| {
-            switch_row(
-                ui,
-                "Sleep the camera while the screen is locked",
-                &mut app.sleep_on_lock,
-            );
-            switch_row(
-                ui,
-                "Sleep the camera when nothing is watching",
-                &mut app.sleep_when_unused,
-            );
-            hint(
-                ui,
-                "“Watching” means this window is open or another app has the virtual camera \
+    // The next two cards need camera control, which is Linux-only.
+    if cfg!(target_os = "linux") {
+        card(
+            ui,
+            "🔒",
+            "Automatic privacy",
+            |_| {},
+            |ui| {
+                switch_row(
+                    ui,
+                    "Sleep the camera while the screen is locked",
+                    &mut app.sleep_on_lock,
+                );
+                switch_row(
+                    ui,
+                    "Sleep the camera when nothing is watching",
+                    &mut app.sleep_when_unused,
+                );
+                hint(
+                    ui,
+                    "“Watching” means this window is open or another app has the virtual camera \
              open. The camera wakes again by itself — unless you put it to sleep yourself.",
-            );
-        },
-    );
-    ui.add_space(10.0);
+                );
+            },
+        );
+        ui.add_space(10.0);
 
-    card(
-        ui,
-        "📷",
-        "Camera",
-        |_| {},
-        |ui| {
-            switch_row(
-                ui,
-                "Put my image settings back when it connects",
-                &mut app.restore_camera,
-            );
-            hint(
-                ui,
-                "Zoom, field of view, tracking mode, exposure, white balance and the other \
+        card(
+            ui,
+            "📷",
+            "Camera",
+            |_| {},
+            |ui| {
+                switch_row(
+                    ui,
+                    "Put my image settings back when it connects",
+                    &mut app.restore_camera,
+                );
+                hint(
+                    ui,
+                    "Zoom, field of view, tracking mode, exposure, white balance and the other \
              Image settings are saved as you change them.",
-            );
-        },
-    );
-    ui.add_space(10.0);
+                );
+            },
+        );
+        ui.add_space(10.0);
+    }
 
     card(
         ui,

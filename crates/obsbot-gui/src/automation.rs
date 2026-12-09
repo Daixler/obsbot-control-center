@@ -24,6 +24,40 @@ pub struct Session {
     pub viewers: usize,
 }
 
+/// One look at the session. `device` is the virtual camera, while effects
+/// are published to it.
+#[cfg(not(windows))]
+fn sample(device: Option<&Path>) -> Session {
+    let processes = process_names();
+    let locked = logind_says_locked()
+        || processes
+            .iter()
+            .any(|(_, name)| LOCKERS.contains(&name.as_str()));
+    let viewers = device.map_or(0, |device| viewers_of(device, &processes));
+    Session { locked, viewers }
+}
+
+/// One look at the session. The virtual camera counts its viewers itself;
+/// a locked screen is not noticed on Windows.
+#[cfg(windows)]
+fn sample(device: Option<&Path>) -> Session {
+    let _ = (LOCKERS, process_names, logind_says_locked, viewers_of);
+    let viewers = device.map_or(0, |_| obsbot_camera::shared::viewers() as usize);
+    Session {
+        locked: false,
+        viewers,
+    }
+}
+
+/// The webcams this computer has, in the order programs number them. Only
+/// Windows needs the list: on Linux the OBSBOT is found by its name.
+fn list_cameras() -> Vec<String> {
+    #[cfg(windows)]
+    return obsbot_camera::devices::names().unwrap_or_default();
+    #[cfg(not(windows))]
+    Vec::new()
+}
+
 fn process_names() -> Vec<(u32, String)> {
     let Ok(entries) = fs::read_dir("/proc") else {
         return Vec::new();
@@ -64,6 +98,7 @@ pub fn viewers_of(device: &Path, processes: &[(u32, String)]) -> usize {
 pub struct Monitor {
     state: Arc<Mutex<Session>>,
     device: Arc<Mutex<Option<PathBuf>>>,
+    cameras: Arc<Mutex<Vec<String>>>,
 }
 
 impl Monitor {
@@ -71,23 +106,37 @@ impl Monitor {
     pub fn start() -> Self {
         let state = Arc::new(Mutex::new(Session::default()));
         let device: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
-        let (shared_state, shared_device) = (state.clone(), device.clone());
+        // Known before the first tick, so effects can start with the app.
+        let cameras = Arc::new(Mutex::new(list_cameras()));
+        let (shared_state, shared_device, shared_cameras) =
+            (state.clone(), device.clone(), cameras.clone());
         let _ = std::thread::Builder::new()
             .name("session-monitor".into())
             .spawn(move || loop {
-                let processes = process_names();
-                let locked = logind_says_locked()
-                    || processes
-                        .iter()
-                        .any(|(_, name)| LOCKERS.contains(&name.as_str()));
                 let watched = shared_device.lock().ok().and_then(|device| device.clone());
-                let viewers = watched.map_or(0, |device| viewers_of(&device, &processes));
+                let session = sample(watched.as_deref());
                 if let Ok(mut state) = shared_state.lock() {
-                    *state = Session { locked, viewers };
+                    *state = session;
+                }
+                let found = list_cameras();
+                if let Ok(mut cameras) = shared_cameras.lock() {
+                    *cameras = found;
                 }
                 std::thread::sleep(Duration::from_secs(2));
             });
-        Self { state, device }
+        Self {
+            state,
+            device,
+            cameras,
+        }
+    }
+
+    /// See [`list_cameras`].
+    pub fn cameras(&self) -> Vec<String> {
+        self.cameras
+            .lock()
+            .map(|cameras| cameras.clone())
+            .unwrap_or_default()
     }
 
     pub fn session(&self) -> Session {
@@ -201,6 +250,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")] // reads /proc
     fn viewers_counts_other_programs_holding_the_device() {
         let file = std::env::temp_dir().join(format!("obsbot-viewers-{}", std::process::id()));
         fs::write(&file, "x").unwrap();

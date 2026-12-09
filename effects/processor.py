@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Low-latency OBSBOT effects processor for a V4L2 virtual camera."""
+"""Low-latency OBSBOT effects processor for a virtual camera."""
 
 from __future__ import annotations
 
@@ -176,7 +176,8 @@ class ConfigFile:
             stat = self.path.stat()
             if stat.st_mtime_ns == self.mtime_ns:
                 return self.settings
-            self.settings = parse_settings(self.path.read_text(encoding="utf-8"))
+            # "utf-8-sig": Windows editors like to put a byte order mark first.
+            self.settings = parse_settings(self.path.read_text(encoding="utf-8-sig"))
             self.mtime_ns = stat.st_mtime_ns
         except (OSError, ValueError):
             pass
@@ -259,7 +260,9 @@ class VisionModels:
             self.hands.close()
 
 
-class VirtualCameraSink:
+class GStreamerSink:
+    """Publishes to a V4L2 loopback device (Linux)."""
+
     def __init__(self, device: str, width: int, height: int, fps: int):
         command = [
             "gst-launch-1.0",
@@ -310,6 +313,16 @@ class VirtualCameraSink:
         except subprocess.TimeoutExpired:
             self.process.terminate()
             self.process.wait(timeout=2.0)
+
+
+def open_sink(output: str, width: int, height: int, fps: int):
+    """The virtual camera to publish to: `send(frame)` and `close()`."""
+    if sys.platform == "win32":
+        # There is one virtual camera on Windows, so `output` only switches it on.
+        from wincam import WindowsCameraSink
+
+        return WindowsCameraSink(width, height, fps)
+    return GStreamerSink(output, width, height, fps)
 
 
 class TrackedFace:
@@ -607,7 +620,13 @@ class PreviewStream:
 
     def __init__(self):
         # Keep the real stdout for frames; anything else that prints goes to stderr.
-        self.pipe = os.fdopen(os.dup(1), "wb", buffering=0)
+        descriptor = os.dup(1)
+        if sys.platform == "win32":
+            import msvcrt
+
+            # Text mode would turn every 0x0A byte of a frame into 0x0D 0x0A.
+            msvcrt.setmode(descriptor, os.O_BINARY)
+        self.pipe = os.fdopen(descriptor, "wb", buffering=0)
         os.dup2(2, 1)
 
     def send(self, frame: np.ndarray) -> None:
@@ -617,24 +636,50 @@ class PreviewStream:
             width = self.MAX_WIDTH
             frame = cv2.resize(frame, (width, height), interpolation=cv2.INTER_AREA)
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        self.pipe.write(b"OBSF" + struct.pack("<II", width, height))
-        self.pipe.write(memoryview(np.ascontiguousarray(rgb)).cast("B"))
+        try:
+            self.pipe.write(b"OBSF" + struct.pack("<II", width, height))
+            self.pipe.write(memoryview(np.ascontiguousarray(rgb)).cast("B"))
+        except OSError as error:
+            # Windows reports a closed pipe as a plain "invalid argument".
+            raise BrokenPipeError from error
 
 
-def write_status(path: Path, fps: float, frame_ms: float, face_found: bool | None, swap: str = "off") -> None:
+def write_status(path: Path, fps: float, frame_ms: float, face_found: bool | None, swap: str = "off",
+                 camera: str = "ok") -> None:
     """Publish worker health for the control center; best effort."""
     face = "none" if face_found is None else ("yes" if face_found else "no")
     try:
         temporary = path.with_name(path.name + ".tmp")
-        temporary.write_text(f"fps={fps:.1f}\nframe_ms={frame_ms:.1f}\nface={face}\nswap={swap}\n", encoding="utf-8")
+        temporary.write_text(f"fps={fps:.1f}\nframe_ms={frame_ms:.1f}\nface={face}\nswap={swap}\ncamera={camera}\n", encoding="utf-8")
         os.replace(temporary, path)
     except OSError:
         pass
 
 
-def open_capture(path: str, width: int, height: int, fps: int) -> cv2.VideoCapture:
+def capture_source(path: str) -> tuple[str | int, int]:
+    """What OpenCV should open for `--input`, and with which backend.
+
+    Linux names cameras by device node; Windows and macOS number them.
+    """
+    if sys.platform.startswith("linux"):
+        return path, cv2.CAP_V4L2
+    if not path.isdigit():
+        # A video file, handy for trying effects without a camera.
+        return path, cv2.CAP_ANY
+    source = int(path)
+    if sys.platform == "win32":
+        # DirectShow opens in a fraction of the time Media Foundation takes
+        # and honours the MJPG request below.
+        return source, cv2.CAP_DSHOW
+    if sys.platform == "darwin":
+        return source, cv2.CAP_AVFOUNDATION
+    return source, cv2.CAP_ANY
+
+
+def open_capture(path: str, width: int, height: int, fps: int, status: Path | None = None) -> cv2.VideoCapture:
+    source, backend = capture_source(path)
     while True:
-        capture = cv2.VideoCapture(path, cv2.CAP_V4L2)
+        capture = cv2.VideoCapture(source, backend)
         pixel_format = "YUYV" if width <= 640 else "MJPG"
         capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*pixel_format))
         capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
@@ -645,13 +690,18 @@ def open_capture(path: str, width: int, height: int, fps: int) -> cv2.VideoCaptu
             return capture
         capture.release()
         print(f"waiting for input camera {path}", file=sys.stderr, flush=True)
+        if status is not None:
+            # Tell the control center why there is no picture.
+            write_status(status, 0.0, 0.0, None, camera="missing")
         time.sleep(1.0)
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--input", required=True)
-    parser.add_argument("--output", help="V4L2 loopback device to publish to")
+    parser.add_argument("--input", required=True,
+                        help="camera to read: a device node on Linux, a camera number elsewhere")
+    parser.add_argument("--output", help="virtual camera to publish to: a V4L2 loopback device on Linux, "
+                                         "any name on Windows")
     parser.add_argument("--preview", action="store_true", help="write frames to stdout")
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--status", type=Path)
@@ -669,12 +719,12 @@ def main() -> int:
     models = VisionModels(args.model_dir)
     effects = Effects(args.width, args.height, models, args.config.with_name("eye_contact.conf"), args.neural_dir)
     config = ConfigFile(args.config)
-    capture = open_capture(args.input, args.width, args.height, args.fps)
+    capture = open_capture(args.input, args.width, args.height, args.fps, args.status)
     start = time.monotonic()
     window_start = start
     window_frames = 0
     window_busy = 0.0
-    sink = VirtualCameraSink(args.output, args.width, args.height, args.fps) if args.output else None
+    sink = open_sink(args.output, args.width, args.height, args.fps) if args.output else None
     last_timestamp_ms = -1
     next_frame_at = time.monotonic()
     try:
@@ -684,7 +734,7 @@ def main() -> int:
             ok, frame = capture.read()
             if not ok:
                 capture.release()
-                capture = open_capture(args.input, args.width, args.height, args.fps)
+                capture = open_capture(args.input, args.width, args.height, args.fps, args.status)
                 continue
             if frame.shape[:2] != (args.height, args.width):
                 frame = cv2.resize(frame, (args.width, args.height), interpolation=cv2.INTER_AREA)

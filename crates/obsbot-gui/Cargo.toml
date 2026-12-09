@@ -13,6 +13,11 @@ path = "src/main.rs"
 obsbot-core = { path = "../obsbot-core" }
 eframe = "0.32"
 winit = { version = "0.30", default-features = false }
-v4l = "0.14"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+v4l = "0.14"
 ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
+
+[target.'cfg(windows)'.dependencies]
+obsbot-vcam = { path = "../obsbot-vcam" }

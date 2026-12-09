@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from dataclasses import dataclass
 from functools import cache, lru_cache
 
@@ -13,9 +14,42 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 ACCENT = (116, 105, 255)  # RGB
 
 
+def _windows_font_file(family: str, bold: bool) -> str | None:
+    """Look a family up in the registry's list of installed fonts."""
+    import os
+    import winreg
+
+    family = (family or "Segoe UI").casefold()
+    wanted = [f"{family} bold", family] if bold else [family]
+    fonts_dir = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
+    found: dict[str, str] = {}
+    # Fonts installed for one user are listed under HKCU with a full path.
+    for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        try:
+            key = winreg.OpenKey(root, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts")
+        except OSError:
+            continue
+        with key:
+            for index in range(winreg.QueryInfoKey(key)[1]):
+                name, value, _ = winreg.EnumValue(key, index)
+                if not isinstance(value, str):
+                    continue
+                # "Segoe UI Bold (TrueType)" -> "segoe ui bold"
+                found[name.rpartition(" (")[0].casefold() or name.casefold()] = os.path.join(fonts_dir, value)
+    for name in wanted:
+        if name in found:
+            return found[name]
+    return None
+
+
 @cache
 def _font_file(family: str, bold: bool) -> str | None:
     """The font file for a family name; empty means the default sans-serif."""
+    if sys.platform == "win32":
+        try:
+            return _windows_font_file(family, bold)
+        except OSError:
+            return None
     try:
         pattern = (family.replace(":", " ").replace("-", "\\-") or "sans-serif") + (":bold" if bold else "")
         found = subprocess.run(["fc-match", "-f", "%{file}", pattern], capture_output=True, text=True, timeout=3)

@@ -4,9 +4,23 @@
 use crate::conf::data_dir;
 use std::path::{Path, PathBuf};
 
+/// The interpreter inside a Python virtual environment.
+fn venv_python(venv: PathBuf) -> PathBuf {
+    if cfg!(windows) {
+        venv.join("Scripts/python.exe")
+    } else {
+        venv.join("bin/python")
+    }
+}
+
 fn checkout() -> PathBuf {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    root.canonicalize().unwrap_or(root)
+    let found = root.canonicalize().unwrap_or(root);
+    // Windows answers with a verbatim path (`\\?\C:\...`), which Python and others dislike.
+    match found.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
+        Some(plain) if cfg!(windows) => PathBuf::from(plain),
+        _ => found,
+    }
 }
 
 /// Candidate folders for the worker scripts, most specific first.
@@ -45,8 +59,8 @@ pub fn python() -> Option<PathBuf> {
     if let Some(python) = std::env::var_os("OBSBOT_EFFECTS_PYTHON") {
         list.push(PathBuf::from(python));
     }
-    list.push(data_dir().join("venv/bin/python"));
-    list.push(checkout().join(".effects-venv/bin/python"));
+    list.push(venv_python(data_dir().join("venv")));
+    list.push(venv_python(checkout().join(".effects-venv")));
     list.into_iter().find(|python| python.is_file())
 }
 
@@ -67,11 +81,14 @@ pub fn has_hand_model() -> bool {
 /// The optional runtime for the face swap (`scripts/setup-face-swap.sh`), if
 /// it is installed completely.
 pub fn neural_dir() -> Option<PathBuf> {
-    let dir = data_dir().join("neural");
-    let complete = dir.join("venv/bin/python").is_file()
-        && dir.join("models/inswapper_128.onnx").is_file()
-        && dir.join("models/w600k_r50.onnx").is_file();
-    complete.then_some(dir)
+    // The checkout's copy is what the Windows set-up script makes.
+    [data_dir().join("neural"), checkout().join(".face-swap")]
+        .into_iter()
+        .find(|dir| {
+            venv_python(dir.join("venv")).is_file()
+                && dir.join("models/inswapper_128.onnx").is_file()
+                && dir.join("models/w600k_r50.onnx").is_file()
+        })
 }
 
 /// A bundled resource folder (`luts`, `backgrounds`); may not exist.
@@ -97,7 +114,9 @@ pub fn report() -> String {
 
 /// What to tell the user when part of the runtime is missing.
 pub fn setup_hint() -> &'static str {
-    if checkout().join("scripts/setup-effects.sh").is_file() {
+    if cfg!(windows) {
+        "Run: scripts\\setup-effects.ps1"
+    } else if checkout().join("scripts/setup-effects.sh").is_file() {
         "Run: bash scripts/setup-effects.sh"
     } else {
         "Run the installer again (scripts/install.sh) to set it up."

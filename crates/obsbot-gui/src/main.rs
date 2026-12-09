@@ -2,6 +2,12 @@
 //!
 //! Pure-native egui window: live preview + full camera control. No webview,
 //! no local server — everything talks straight to /dev/video*.
+//!
+//! Camera control is Linux-only. On Windows the window offers the effects
+//! and the virtual camera, with any webcam.
+
+// A release build is a desktop program: no console window behind it.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app_panel;
 mod app_settings;
@@ -315,6 +321,20 @@ struct Core {
     hide_requested: bool,
     /// The last sleep/wake this app sent, and when.
     sleep_commanded: Option<(bool, Instant)>,
+    /// The webcams of this computer, as programs number them (Windows).
+    cameras: Vec<String>,
+    /// What the worker was last started on, to notice the camera changing.
+    last_input: Option<PathBuf>,
+}
+
+/// Which of `cameras` the effects should read: the one called `wanted`, else
+/// the first that is not our own virtual camera.
+fn pick_camera(cameras: &[String], wanted: &str) -> Option<usize> {
+    let real = |name: &String| name != "OBSBOT Virtual Camera";
+    cameras
+        .iter()
+        .position(|name| real(name) && name == wanted)
+        .or_else(|| cameras.iter().position(real))
 }
 
 impl Core {
@@ -331,7 +351,8 @@ impl Core {
             effects: EffectsController::load(),
             app: AppSettings::load(),
             positions: Positions::load(conf::config_dir().join("positions.conf")),
-            panel: 0,
+            // Without camera control the effects are what the app is for.
+            panel: if cfg!(target_os = "linux") { 0 } else { 1 },
             effects_tab: Group::Looks,
             last_poll: Instant::now(),
             effects_seen: None,
@@ -353,7 +374,10 @@ impl Core {
             resize_requested: false,
             hide_requested: false,
             sleep_commanded: None,
+            cameras: Vec::new(),
+            last_input: None,
         };
+        core.cameras = core.monitor.cameras();
         // Defaults for XU-side toggles that have no readback.
         core.state.face_ae = true;
         core.state.fov = 0;
@@ -364,6 +388,7 @@ impl Core {
 
         // Start-up profile, then effects if asked for.
         let input = core.input();
+        core.last_input.clone_from(&input);
         if !core.app.startup_profile.is_empty() {
             let name = core.app.startup_profile.clone();
             if let Some(profile) = core.effects.profiles.find(&name).cloned() {
@@ -372,7 +397,9 @@ impl Core {
                 let _ = core.effects.save();
             }
         }
-        if core.app.start_effects && core.effects.wants_worker() {
+        // Elsewhere the worker also draws the plain preview, so it always starts.
+        let start = core.app.start_effects || !cfg!(target_os = "linux");
+        if start && core.effects.wants_worker() {
             if let Some(input) = &input {
                 let _ = core.effects.start(input, &mut core.preview);
             }
@@ -380,8 +407,40 @@ impl Core {
         core
     }
 
+    /// What the effects worker reads: the OBSBOT's video node on Linux, the
+    /// chosen webcam's number elsewhere.
     fn input(&self) -> Option<PathBuf> {
-        self.dev.as_ref().map(|device| device.path().to_path_buf())
+        if cfg!(target_os = "linux") {
+            return self.dev.as_ref().map(|device| device.path().to_path_buf());
+        }
+        // A video file instead of a camera, for trying things out.
+        if let Some(file) = std::env::var_os("OBSBOT_EFFECTS_INPUT") {
+            return Some(PathBuf::from(file));
+        }
+        pick_camera(&self.cameras, &self.app.camera).map(|index| PathBuf::from(index.to_string()))
+    }
+
+    /// Whether there is a camera to show a picture from.
+    fn has_camera(&self) -> bool {
+        self.input().is_some()
+    }
+
+    /// Windows: follow webcams being plugged in, and the user's choice.
+    fn follow_camera(&mut self) {
+        if cfg!(target_os = "linux") {
+            return;
+        }
+        self.cameras = self.monitor.cameras();
+        let input = self.input();
+        if input == self.last_input {
+            return;
+        }
+        self.last_input.clone_from(&input);
+        if let Some(input) = input {
+            if self.effects.enabled || self.effects.starts_automatically() {
+                let _ = self.effects.start(&input, &mut self.preview);
+            }
+        }
     }
 
     /// The camera has just been found: read it, then put saved settings back.
@@ -542,6 +601,7 @@ impl Core {
         let dt = self.last_tick.elapsed().as_secs_f32().min(5.0);
         self.last_tick = Instant::now();
         self.effects.poll(&mut self.preview);
+        self.follow_camera();
         if self.effects.watch_virtual_camera() {
             if let Some(input) = self.input() {
                 self.effects.restart(&input, &mut self.preview);
@@ -617,7 +677,7 @@ impl Core {
             .matching(&self.effects.settings)
             .map(|profile| profile.name.clone());
         let snapshot = tray::Snapshot {
-            connected: self.dev.is_some(),
+            connected: self.has_camera(),
             profiles: self
                 .effects
                 .profiles
@@ -964,7 +1024,7 @@ impl Core {
                     });
                 });
                 ui.add_space(10.0);
-                let input = self.dev.as_ref().map(|device| device.path().to_path_buf());
+                let input = self.input();
                 effects_ui::active_chips(
                     ui,
                     &mut self.effects,
@@ -1010,7 +1070,7 @@ impl Core {
     /// Everything in the controls column: header, panel switch and the panel.
     fn side_ui(&mut self, ui: &mut egui::Ui) {
         self.header_ui(ui);
-        if self.dev.is_none() {
+        if !self.has_camera() {
             return;
         }
         if self.app.compact {
@@ -1051,13 +1111,13 @@ impl Core {
     /// On-air status and the step-away buttons, laid out right to left.
     fn hold_ui(&mut self, ui: &mut egui::Ui) {
         let hold = self.effects.session.hold;
-        match (self.dev.is_some(), hold) {
+        match (self.has_camera(), hold) {
             (false, _) => widgets::status_pill(ui, "NO CAMERA", DANGER),
             (true, Hold::Card) => widgets::status_pill(ui, "AWAY", WARNING),
             (true, Hold::Freeze) => widgets::status_pill(ui, "FROZEN", WARNING),
             (true, Hold::Off) => widgets::status_pill(ui, "LIVE", SUCCESS),
         }
-        if self.dev.is_some() {
+        if self.has_camera() {
             // One click to step away from a call.
             let mut wanted = hold;
             for (label, kind, tip) in [
@@ -1119,7 +1179,8 @@ impl Core {
         });
         ui.add_space(12.0);
 
-        let connected = self.dev.is_some();
+        let connected = self.has_camera();
+        let controllable = self.dev.is_some();
         egui::Frame::new()
             .fill(if connected {
                 Color32::from_rgb(20, 48, 40)
@@ -1157,13 +1218,17 @@ impl Core {
                         );
                         ui.label(
                             RichText::new(if connected {
-                                if self.state.sleeping {
+                                if !controllable {
+                                    "Ready for effects"
+                                } else if self.state.sleeping {
                                     "Privacy mode is active"
                                 } else {
                                     "Ready for control"
                                 }
-                            } else {
+                            } else if cfg!(target_os = "linux") {
                                 "Plug in an OBSBOT camera — retrying"
+                            } else {
+                                "Connect a webcam — retrying"
                             })
                             .size(10.0)
                             .color(TEXT_MUTED),
@@ -1190,7 +1255,45 @@ impl Core {
         ui.add_space(10.0);
     }
 
+    /// The Camera panel where the camera cannot be controlled: only the
+    /// choice of which webcam the effects read.
+    fn webcam_ui(&mut self, ui: &mut egui::Ui) {
+        let cameras = self.cameras.clone();
+        let current = pick_camera(&cameras, &self.app.camera);
+        let mut chosen = None;
+        section(ui, "📷", "Camera", |ui| {
+            egui::ComboBox::from_id_salt("webcam")
+                .width(ui.available_width() - 8.0)
+                .selected_text(current.map_or("No camera", |index| cameras[index].as_str()))
+                .show_ui(ui, |ui| {
+                    for (index, name) in cameras.iter().enumerate() {
+                        if name == "OBSBOT Virtual Camera" {
+                            continue;
+                        }
+                        if ui.selectable_label(current == Some(index), name).clicked() {
+                            chosen = Some(name.clone());
+                        }
+                    }
+                });
+            widgets::hint(
+                ui,
+                "The effects are applied to this camera. Gimbal, tracking and image \
+                 controls are available on Linux only for now.",
+            );
+        });
+        if let Some(name) = chosen {
+            self.app.camera = name;
+            if let Err(error) = self.app.save() {
+                self.error = Some(format!("Could not save app settings: {error}"));
+            }
+        }
+    }
+
     fn controls_ui(&mut self, ui: &mut egui::Ui) {
+        if self.dev.is_none() {
+            self.webcam_ui(ui);
+            return;
+        }
         if let Some(err) = &self.error {
             egui::Frame::new()
                 .fill(Color32::from_rgb(55, 39, 24))
@@ -1511,6 +1614,21 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use eframe::egui;
+
+    #[test]
+    fn the_effects_never_read_their_own_virtual_camera() {
+        let cameras: Vec<String> = ["OBSBOT Virtual Camera", "Laptop", "Tiny 2"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(super::pick_camera(&cameras, ""), Some(1));
+        assert_eq!(super::pick_camera(&cameras, "Tiny 2"), Some(2));
+        assert_eq!(super::pick_camera(&cameras, "Unplugged"), Some(1));
+        assert_eq!(
+            super::pick_camera(&cameras, "OBSBOT Virtual Camera"),
+            Some(1)
+        );
+        assert_eq!(super::pick_camera(&cameras[..1], ""), None);
+    }
 
     /// The compact layout's status row must leave the rest of the window to
     /// the panel below it (a bare right-to-left layout takes all the height).
