@@ -72,7 +72,7 @@ elsewhere, select **OBSBOT Virtual Camera** in the receiving application.
 | **Looks** | Eleven colour grades (Golden, Arctic, Pop, Vintage, Cinema, Sunset, Dream, Neon, Mono, Noir, Sepia) with an intensity slider; eight bundled LUTs and your own imported `.cube` LUTs; plus film grain, vignette and glow |
 | **Lights** | **Auto-correct** for dim rooms and colour casts, and virtual studio lighting: a key light you aim by dragging a lamp around your head (brightness and warmth), fill light, a coloured rim light and background dimming; presets for Studio, Soft, Dramatic, Spotlight, Golden, Neon and Night |
 | **Beauty** | Skin smoothing and warmth, blush, face, nose and chin slimming, bigger and brighter eyes, eye contact (turns your eyes to the camera while you look at the screen), eye colour, lip colour, teeth whitening; *Natural* and *Glam* presets |
-| **Stickers** | Shades, heart glasses, puppy, kitty, bunny, moustache, crown, party hat, top hat, halo, horns and a red nose — combine freely, they follow your head |
+| **Stickers** | Shades, heart glasses, puppy, kitty, bunny, moustache, crown, party hat, top hat, halo, horns, Santa hat, reindeer antlers and a red nose — combine freely, they follow your head; plus **falling snow** with adjustable amount and wind, behind and in front of you |
 | **Funny** | Big head, tiny face, bug eyes, alien, big mouth, big nose, chipmunk cheeks and swirl; *Face swap* wears the face from a photo and *Animated photo* shows a photo or painting that moves like you (both need an optional GPU runtime, see [Installing](#installing)) |
 | **Magic** | Effects set off by your expression: smile for hearts, open your mouth for a rainbow, raise your eyebrows for jiggling question marks, blow a kiss for flying hearts, look concerned for a thundercloud with rain and lightning (with a sensitivity slider), clap for rising clapping hands, raise your index finger for a light bulb and an explosion of stars, shake your fist for fireworks |
 | **Paint** | Face paint that keeps your natural shading: hero mask, anon mask, clown, skull, zombie, gold and freckles; plus an anonymiser that pixelates, blurs or blacks out your eyes or whole face |
@@ -149,6 +149,10 @@ the camera itself to sleep; the same button wakes it.
 starts* and it slides in as soon as an app opens the virtual camera, then
 leaves again. A meeting lobby already opens the camera, so if you wait there
 use *Show it now* or `obsbotctl app badge` once you have joined.
+
+**Snow in calls.** Moving flakes all over the picture are hard work for video
+compression. If your picture looks soft to others while it snows, lower the
+amount.
 
 **Always ready.** In the **App** panel:
 

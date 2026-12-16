@@ -33,6 +33,7 @@ from landmarks import Face, LandmarkSmoother
 from lighting import Lights
 from looks import Grader
 from privacy import Anonymiser
+from snow import Snow
 from gestures import GESTURE_TRIGGERS, Gestures, Hand
 from triggers import Triggers
 from warp import WarpField, distort, reshape_face
@@ -72,6 +73,9 @@ class Settings:
     blush: float = 0.0
     teeth: float = 0.0
     stickers: tuple[str, ...] = ()
+    snow: bool = False
+    snow_amount: float = 0.5
+    snow_wind: float = 0.2
     distortion: str = "none"
     distortion_strength: float = 0.6
     mask: str = "none"
@@ -131,15 +135,15 @@ class Settings:
 _UNIT_FIELDS = ("look_strength", "grain", "vignette", "glow", "smoothing", "slimming", "eye_brighten",
                 "eye_size", "nose_slim", "chin_slim", "eye_contact", "lip_strength", "blush", "teeth", "distortion_strength",
                 "mask_strength", "blur", "lut_strength", "anonymise_amount", "storm_sensitivity", "auto_enhance", "autoframe", "badge_size", "badge_opacity",
-                "badge_margin", "light_key", "light_fill", "light_rim", "light_dim")
-_SIGNED_FIELDS = ("skin_tone", "light_x", "light_y", "light_warmth")
+                "badge_margin", "snow_amount", "light_key", "light_fill", "light_rim", "light_dim")
+_SIGNED_FIELDS = ("skin_tone", "snow_wind", "light_x", "light_y", "light_warmth")
 _NAME_FIELDS = ("background", "background_path", "look", "eye_color", "lip_color", "distortion", "mask",
                 "light_rim_color", "question_color", "star_color", "lut", "anonymise", "anonymise_style", "badge_name", "badge_title",
                 "badge_company", "badge_when", "badge_cue",
                 "badge_font", "badge_position", "badge_style", "badge_layout", "badge_accent",
                 "logo", "keystone", "hold", "hold_text", "eye_contact_calibrate", "face_swap_source",
                 "portrait_source", "portrait_rest")
-_FLAG_FIELDS = ("autoframe_on", "badge", "mirror", "flip", "badge_caps", "face_swap", "portrait", "portrait_body")
+_FLAG_FIELDS = ("autoframe_on", "badge", "snow", "mirror", "flip", "badge_caps", "face_swap", "portrait", "portrait_body")
 _LIST_FIELDS = ("stickers", "triggers")
 
 
@@ -359,8 +363,8 @@ class Wants:
         self.lit = (settings.light_key > 0.01 or settings.light_fill > 0.01
                     or settings.light_rim > 0.01 or settings.light_dim > 0.01)
         # Lights use the person mask so they fall on you, not on the wall
-        # behind.
-        self.mask = settings.background != "off" or self.lit
+        # behind; snow uses it to fall behind you as well as in front.
+        self.mask = settings.background != "off" or self.lit or settings.snow
         self.hidden = settings.anonymise in ("eyes", "face")
         self.face = bool(retouch or self.reshape or self.eye_contact or settings.face_swap or settings.portrait
                          or self.distortion or self.paint or settings.stickers or settings.triggers
@@ -400,6 +404,7 @@ class Effects:
         self.tracks: list[TrackedFace] = []
         self.lights = Lights(width, height)
         self.anonymiser = Anonymiser()
+        self.snow = Snow(width, height)
         self.badge = overlay.BadgeTimer()
         self.enhance = AutoEnhance()
         self.keystone = Keystone(width, height)
@@ -617,6 +622,11 @@ class Effects:
                                       settings.light_y, settings.light_warmth, settings.light_fill,
                                       settings.light_rim, settings.light_rim_color, settings.light_dim)
 
+        # The far snow falls behind you and whatever you wear on your head.
+        if settings.snow or self.snow.busy:
+            self.snow.update(settings.snow_amount if settings.snow else 0.0, settings.snow_wind, dt)
+            frame = self.snow.draw(frame, False, person)
+
         # 4. Anonymise late, so nothing drawn earlier can show through, then
         #    add the things that sit on top of the picture.
         if hidden:
@@ -632,6 +642,8 @@ class Effects:
             self.triggers.star_color = settings.star_color
             self.triggers.update(lead, settings.triggers, dt, time_s, gestures, settings.storm_sensitivity)
             self.triggers.draw(frame, lead, time_s)
+        if self.snow.busy:
+            frame = self.snow.draw(frame, True)
 
         # 5. The grade, so stickers and backgrounds share the look.
         frame = self.grader.apply(frame, settings.look, settings.look_strength,

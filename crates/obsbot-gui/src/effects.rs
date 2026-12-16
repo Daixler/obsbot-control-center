@@ -205,7 +205,7 @@ pub const LIP_COLORS: [Tint; 7] = [
     tint("nude", "Nude", [190, 120, 105]),
 ];
 
-pub const STICKERS: [Choice; 12] = [
+pub const STICKERS: [Choice; 14] = [
     choice("sunglasses", "Shades", "🕶", "Classic dark sunglasses"),
     choice(
         "heart_glasses",
@@ -227,6 +227,18 @@ pub const STICKERS: [Choice; 12] = [
     choice("top_hat", "Top hat", "🎩", "A formal top hat"),
     choice("halo", "Angel", "😇", "A glowing halo"),
     choice("horns", "Devil", "😈", "Little red horns"),
+    choice(
+        "santa_hat",
+        "Santa",
+        "🎅",
+        "A red Christmas hat with a white bobble",
+    ),
+    choice(
+        "antlers",
+        "Reindeer",
+        "🎄",
+        "Antlers and ears — add the red nose for Rudolph",
+    ),
     choice("clown_nose", "Red nose", "🔴", "A shiny red nose"),
 ];
 
@@ -700,6 +712,7 @@ pub enum Active {
     Lights,
     Beauty,
     Sticker(usize),
+    Snow,
     Distortion,
     FaceSwap,
     Portrait,
@@ -741,6 +754,9 @@ pub enum BeautyPreset {
 
 const ON: f32 = 0.01;
 
+pub const SNOW_AMOUNT: f32 = 0.5;
+pub const SNOW_WIND: f32 = 0.2;
+
 /// How long the name badge stays when it is only shown at the start of a
 /// call, in seconds.
 pub const BADGE_SECONDS: u32 = 15;
@@ -773,6 +789,11 @@ pub struct EffectSettings {
     pub blush: f32,
     pub teeth: f32,
     pub stickers: [bool; STICKERS.len()],
+    /// Falling snow, in front of and behind the person.
+    pub snow: bool,
+    pub snow_amount: f32,
+    /// Where the snow drifts: -1 = left, 1 = right.
+    pub snow_wind: f32,
     pub distortion: usize,
     pub distortion_strength: f32,
     /// Redraw the face with the identity from `face_swap_source`.
@@ -844,6 +865,9 @@ impl Default for EffectSettings {
             blush: 0.0,
             teeth: 0.0,
             stickers: [false; STICKERS.len()],
+            snow: false,
+            snow_amount: SNOW_AMOUNT,
+            snow_wind: SNOW_WIND,
             distortion: 0,
             distortion_strength: 0.6,
             face_swap: false,
@@ -920,6 +944,9 @@ impl EffectSettings {
         put("blush", &self.blush);
         put("teeth", &self.teeth);
         put("stickers", &join_enabled(&STICKERS, &self.stickers));
+        put("snow", &self.snow);
+        put("snow_amount", &self.snow_amount);
+        put("snow_wind", &self.snow_wind);
         put("distortion", &DISTORTIONS[self.distortion].key);
         put("distortion_strength", &self.distortion_strength);
         put("face_swap", &self.face_swap);
@@ -1025,6 +1052,9 @@ impl EffectSettings {
             blush: unit("blush", 0.0),
             teeth: unit("teeth", 0.0),
             stickers: defaults.stickers,
+            snow: flag(&values, "snow", false),
+            snow_amount: unit("snow_amount", defaults.snow_amount),
+            snow_wind: signed("snow_wind", defaults.snow_wind),
             distortion: index("distortion", &DISTORTIONS.each_ref().map(|c| c.key)),
             distortion_strength: unit("distortion_strength", defaults.distortion_strength),
             face_swap: flag(&values, "face_swap", false),
@@ -1157,6 +1187,9 @@ impl EffectSettings {
                 list.push((Active::Sticker(index), sticker.label.to_owned()));
             }
         }
+        if self.snow {
+            list.push((Active::Snow, "Snow".to_owned()));
+        }
         if self.distortion != 0 && self.distortion_strength > ON {
             list.push((
                 Active::Distortion,
@@ -1216,6 +1249,7 @@ impl EffectSettings {
             | Active::Lut
             | Active::Finish
             | Active::Backdrop
+            | Active::Snow
             | Active::Badge
             | Active::Logo => false,
             // Fill, rim and dimming work from the person outline alone.
@@ -1251,6 +1285,7 @@ impl EffectSettings {
                 self.teeth = 0.0;
             }
             Active::Sticker(index) => self.stickers[index] = false,
+            Active::Snow => self.snow = false,
             Active::Distortion => self.distortion = 0,
             Active::FaceSwap => self.face_swap = false,
             Active::Portrait => self.portrait = false,
@@ -1301,7 +1336,11 @@ impl EffectSettings {
                 self.autoframe = defaults.autoframe;
                 self.faces = defaults.faces;
             }
-            Group::Lights | Group::Beauty | Group::Stickers => {}
+            Group::Stickers => {
+                self.snow_amount = defaults.snow_amount;
+                self.snow_wind = defaults.snow_wind;
+            }
+            Group::Lights | Group::Beauty => {}
         }
     }
 
@@ -1338,7 +1377,7 @@ fn group_of(active: Active) -> Group {
         Active::Look | Active::Lut | Active::Finish => Group::Looks,
         Active::AutoCorrect | Active::Lights => Group::Lights,
         Active::Beauty => Group::Beauty,
-        Active::Sticker(_) => Group::Stickers,
+        Active::Sticker(_) | Active::Snow => Group::Stickers,
         Active::Distortion | Active::FaceSwap | Active::Portrait => Group::Funny,
         Active::Trigger(_) => Group::Magic,
         Active::Paint | Active::Anonymise => Group::Paint,
@@ -2056,6 +2095,9 @@ mod tests {
             lip_strength: 0.875,
             blush: 0.25,
             teeth: 0.5,
+            snow: true,
+            snow_amount: 0.75,
+            snow_wind: -0.5,
             distortion: 4,
             distortion_strength: 0.25,
             face_swap: true,
@@ -2292,6 +2334,19 @@ mod tests {
         effects.set_viewers(0);
         effects.set_viewers(1);
         assert_eq!(effects.session.badge_cue, 2, "the badge is off");
+    }
+
+    #[test]
+    fn snow_is_a_sticker_tab_effect_that_needs_no_face() {
+        let mut settings = EffectSettings {
+            snow: true,
+            snow_amount: 1.0,
+            ..EffectSettings::default()
+        };
+        assert_eq!(settings.count(Group::Stickers), 1);
+        assert!(!settings.needs_face());
+        settings.reset(Group::Stickers);
+        assert_eq!(settings, EffectSettings::default());
     }
 
     #[test]

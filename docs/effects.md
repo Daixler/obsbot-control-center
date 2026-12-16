@@ -93,7 +93,8 @@ Amounts are `0..1` unless noted. Names must match between
 | `eye_contact_calibrate` | any value; a change makes the worker measure where the irises rest now (the user is looking into the lens) and store it in `eye_contact.conf` |
 | `eye_color` | `natural`, `blue`, `green`, `hazel`, `gray`, `violet`, `amber` |
 | `lip_color`, `lip_strength` | `none`, `rose`, `red`, `coral`, `berry`, `plum`, `nude` |
-| `stickers` | comma-separated: `sunglasses`, `heart_glasses`, `dog`, `cat`, `bunny`, `moustache`, `crown`, `party_hat`, `top_hat`, `halo`, `horns`, `clown_nose` |
+| `stickers` | comma-separated: `sunglasses`, `heart_glasses`, `dog`, `cat`, `bunny`, `moustache`, `crown`, `party_hat`, `top_hat`, `halo`, `horns`, `santa_hat`, `antlers`, `clown_nose` |
+| `snow`, `snow_amount`, `snow_wind` | flag; amount; `-1` (left) .. `1` (right) |
 | `face_swap`, `face_swap_source` | flag; path of the photo whose face is swapped in |
 | `portrait`, `portrait_source` | flag; path of the photo that is shown moving like the person in view |
 | `portrait_body` | flag; the person in the photo also follows where the live person moves in the frame |
@@ -144,9 +145,11 @@ detection runs and nothing live leaves the worker. Otherwise:
    paint — so make-up follows any later reshaping.
 4. **Reshape** — beauty tweaks and funny distortions for every face
    accumulate into one displacement field (`warp.py`) that is resampled once.
-5. **Background**, then **lights** (`lighting.py`), using the person outline.
+5. **Background**, then **lights** (`lighting.py`), using the person outline,
+   then the far **snow** (`snow.py`), which falls behind the person.
 6. **Anonymise** (`privacy.py`), late, so nothing drawn earlier shows through.
-7. **Stickers** on every face; **expression triggers** on the largest.
+7. **Stickers** on every face; **expression triggers** on the largest; then
+   the near snow, in front of everything so far.
 8. **Colour**: LUT, look, glow, vignette, grain.
 9. **Auto-framing** (`framing.py`), then **logo and name badge**
    (`overlay.py`) last, so branding is never cropped, graded or mirrored.
@@ -174,6 +177,7 @@ detection runs and nothing live leaves the worker. Otherwise:
 | `privacy.py` | The anonymiser, including holding the hidden area when tracking drops |
 | `art.py` | Procedurally drawn sprites (no image assets) and the sprite blitter |
 | `stickers.py` | Where each sprite sits relative to the head |
+| `snow.py` | Falling snow: flakes in four depths, wind, and toning down a bright wall so that white flakes show |
 | `triggers.py` | Expression-triggered particles, rainbow and storm cloud; applause and idea effects |
 | `gaze.py` | Eye contact: moves each iris, inside the eye opening only, to its calibrated looking-at-the-lens position |
 | `gestures.py` | Clap, raised-index-finger and shaken-fist detection from hand landmarks (the hand tracker runs only while `applause`, `idea` or `fireworks` is on) |
@@ -199,6 +203,10 @@ GUI side (`crates/obsbot-gui/src/`):
   resample; lights share one gain map; face paint and LUTs have fixed-size
   work. Typical combinations take roughly 15–20 ms per frame at 1080p on a
   desktop CPU; stacking nearly everything is around 45 ms at 720p.
+- **Snow touches only the pixels under a flake** instead of blending whole
+  layers, so it costs about 6 ms at 1080p, toning down a bright wall
+  included. Small flakes are placed between pixels; rounded to whole ones,
+  the slow ones would visibly jerk.
 - **Expression triggers compare against a resting level**, not fixed
   thresholds (`Resting` in `triggers.py`), because scores such as "brows
   down" rest at very different values from face to face. The storm uses

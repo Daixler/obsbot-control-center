@@ -5,7 +5,7 @@ use crate::effects::{
     Active, BeautyPreset, Choice, EffectSettings, EffectsController, Group, ANONYMISE,
     ANONYMISE_STYLES, BACKGROUNDS, DISTORTIONS, EYE_COLORS, FIRST_GESTURE, IDEA, LIGHT_PRESETS,
     LIGHT_X, LIGHT_Y, LIP_COLORS, LOOKS, MAGIC_COLORS, PAINTS, QUESTIONS, RESOLUTIONS, RIM_COLORS,
-    STICKERS, STORM, TRIGGERS,
+    SNOW_AMOUNT, SNOW_WIND, STICKERS, STORM, TRIGGERS,
 };
 use crate::effects::{
     BadgeDesign, Broadcast, ModelState, Session, BADGE_COLORS, BADGE_LAYOUTS, BADGE_STYLES,
@@ -716,6 +716,23 @@ fn stickers_tab(ui: &mut Ui, settings: &mut EffectSettings) {
             settings.stickers[index] = !settings.stickers[index];
         }
     });
+
+    caption(ui, "Snow");
+    switch_row(ui, "Let it snow", &mut settings.snow);
+    if settings.snow {
+        amount(
+            ui,
+            "Amount",
+            &mut settings.snow_amount,
+            0.0..=1.0,
+            SNOW_AMOUNT,
+        );
+        amount(ui, "Wind", &mut settings.snow_wind, -1.0..=1.0, SNOW_WIND);
+        hint(
+            ui,
+            "Falls behind and in front of you. A bright wall is toned down so the flakes show.",
+        );
+    }
 }
 
 /// A grid where exactly one tile is selected; index 0 is "None".
@@ -1315,6 +1332,7 @@ mod tests {
         busy.autoframe_on = true;
         busy.faces = 2;
         busy.badge = true;
+        busy.snow = true;
         busy.logo = true;
         busy.lut = crate::paths::bundled("luts")
             .join("Moonlight.cube")
