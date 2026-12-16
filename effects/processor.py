@@ -7,7 +7,9 @@ import argparse
 import os
 import struct
 import subprocess
+import queue
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -334,6 +336,44 @@ class TrackedFace:
         self.seen = False
 
 
+class Wants:
+    """Which kinds of work the settings ask for."""
+
+    def __init__(self, settings: Settings):
+        retouch = (settings.smoothing > 0.01 or abs(settings.skin_tone) > 0.01
+                   or settings.eye_color != "natural" or settings.eye_brighten > 0.01
+                   or (settings.lip_color != "none" and settings.lip_strength > 0.01)
+                   or settings.blush > 0.01 or settings.teeth > 0.01)
+        self.reshape = (settings.slimming > 0.01 or settings.nose_slim > 0.01 or settings.eye_size > 0.01
+                        or settings.chin_slim > 0.01)
+        self.eye_contact = settings.eye_contact > 0.01
+        self.distortion = settings.distortion != "none" and settings.distortion_strength > 0.01
+        self.paint = settings.mask != "none" and settings.mask_strength > 0.01
+        self.lit = (settings.light_key > 0.01 or settings.light_fill > 0.01
+                    or settings.light_rim > 0.01 or settings.light_dim > 0.01)
+        # Lights use the person mask so they fall on you, not on the wall
+        # behind.
+        self.mask = settings.background != "off" or self.lit
+        self.hidden = settings.anonymise in ("eyes", "face")
+        self.face = bool(retouch or self.reshape or self.eye_contact or settings.face_swap or settings.portrait
+                         or self.distortion or self.paint or settings.stickers or settings.triggers
+                         or self.hidden or settings.autoframe_on or settings.auto_enhance > 0.01
+                         or settings.light_key > 0.01 or settings.light_fill > 0.01)
+        # Hand gestures are only looked for while one of their effects is on.
+        self.hands = any(name in settings.triggers for name in GESTURE_TRIGGERS)
+
+
+class Sensed:
+    """What the models found in one frame."""
+
+    def __init__(self):
+        self.faces: list[Face] = []
+        # The segmenter's raw person mask, if one was asked for.
+        self.mask: np.ndarray | None = None
+        # `None` unless hands were looked for and the tracker is available.
+        self.hands: list[Hand] | None = None
+
+
 class Effects:
     def __init__(self, width: int, height: int, models: VisionModels, eye_calibration: Path | None = None,
                  neural_dir: Path | None = None):
@@ -402,15 +442,62 @@ class Effects:
 
     def process(self, frame: np.ndarray, settings: Settings, timestamp_ms: int) -> np.ndarray:
         """One camera frame in, one finished frame out."""
+        return self.render(*self.sense(frame, settings, timestamp_ms), settings, timestamp_ms)
+
+    def sense(self, frame: np.ndarray, settings: Settings, timestamp_ms: int) -> tuple[np.ndarray, Sensed | None]:
+        """First half of a frame: orient it and run the models on it.
+
+        The worker runs this for the next frame while `render` still draws
+        the previous one, so the two must not touch the same state.
+        """
         if settings.hold in ("freeze", "card"):
             self.face_found = None
-            return self._hold(frame, settings)
-        self.held = None
+            return frame, None
         if settings.mirror or settings.flip:
             frame = cv2.flip(frame, -1 if settings.mirror and settings.flip else (1 if settings.mirror else 0))
         if settings.keystone:
             frame = self.keystone.apply(frame, settings.keystone)
-        frame = self.apply(frame, settings, timestamp_ms)
+        if settings.auto_enhance > 0.01:
+            frame = self.enhance.apply(frame, settings.auto_enhance, self.face_box)
+        else:
+            self.enhance.reset()
+
+        wants = Wants(settings)
+        sensed = Sensed()
+        if wants.face or wants.mask or wants.hands:
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb))
+        if wants.face:
+            sensed.faces = self.detect_faces(mp_image, timestamp_ms, settings.faces)
+            self.face_found = bool(sensed.faces)
+        else:
+            self.face_found = None
+            self.tracks = []
+        if sensed.faces:
+            low, high = sensed.faces[0].pts.min(axis=0), sensed.faces[0].pts.max(axis=0)
+            self.face_box = (float(low[0]), float(low[1]), float(high[0]), float(high[1]))
+        else:
+            self.face_box = None
+        if wants.hands:
+            tracker = self.models.hand_tracker()
+            if tracker is not None:
+                scale = np.array([self.width, self.height], np.float32)
+                seen = tracker.detect_for_video(mp_image, timestamp_ms)
+                sensed.hands = [Hand(np.array([(p.x, p.y) for p in hand], np.float32) * scale)
+                                for hand in seen.hand_landmarks]
+        if wants.mask:
+            segment = self.models.segmenter.segment_for_video(mp_image, timestamp_ms)
+            if segment.confidence_masks:
+                # A copy: the model reuses this memory for its next frame.
+                sensed.mask = segment.confidence_masks[0].numpy_view().copy()
+        return frame, sensed
+
+    def render(self, frame: np.ndarray, sensed: Sensed | None, settings: Settings, timestamp_ms: int) -> np.ndarray:
+        """Second half of a frame: draw the effects with what `sense` found."""
+        if sensed is None:
+            return self._hold(frame, settings)
+        self.held = None
+        frame = self.apply(frame, sensed, settings, timestamp_ms)
         self.last_output = frame
         return frame
 
@@ -427,51 +514,15 @@ class Effects:
             self.triggers.clear()
         return self.held[2]
 
-    def apply(self, frame: np.ndarray, settings: Settings, timestamp_ms: int) -> np.ndarray:
+    def apply(self, frame: np.ndarray, sensed: Sensed, settings: Settings, timestamp_ms: int) -> np.ndarray:
         time_s = timestamp_ms / 1000.0
         dt = 0.0 if self.last_time_s is None else min(0.25, time_s - self.last_time_s)
         self.last_time_s = time_s
-        mp_image = None
-
-        if settings.auto_enhance > 0.01:
-            frame = self.enhance.apply(frame, settings.auto_enhance, self.face_box)
-        else:
-            self.enhance.reset()
-
-        retouch = (settings.smoothing > 0.01 or abs(settings.skin_tone) > 0.01
-                   or settings.eye_color != "natural" or settings.eye_brighten > 0.01
-                   or (settings.lip_color != "none" and settings.lip_strength > 0.01)
-                   or settings.blush > 0.01 or settings.teeth > 0.01)
-        reshape = (settings.slimming > 0.01 or settings.nose_slim > 0.01 or settings.eye_size > 0.01
-                   or settings.chin_slim > 0.01)
-        eye_contact = settings.eye_contact > 0.01
+        wants = Wants(settings)
+        reshape, eye_contact, distortion, paint = wants.reshape, wants.eye_contact, wants.distortion, wants.paint
+        lit, hidden, needs_mask = wants.lit, wants.hidden, wants.mask
         self.eye_contact.calibrate_on_change(settings.eye_contact_calibrate)
-        distortion = settings.distortion != "none" and settings.distortion_strength > 0.01
-        paint = settings.mask != "none" and settings.mask_strength > 0.01
-        lit = (settings.light_key > 0.01 or settings.light_fill > 0.01
-               or settings.light_rim > 0.01 or settings.light_dim > 0.01)
-        # Lights use the person mask so they fall on you, not on the wall behind.
-        needs_mask = settings.background != "off" or lit
-        hidden = settings.anonymise in ("eyes", "face")
-        needs_face = bool(retouch or reshape or eye_contact or settings.face_swap or settings.portrait or distortion or paint or settings.stickers or settings.triggers
-                          or hidden or settings.autoframe_on or settings.auto_enhance > 0.01
-                          or settings.light_key > 0.01 or settings.light_fill > 0.01)
-
-        faces: list[Face] = []
-        if needs_face or needs_mask:
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb))
-        if needs_face:
-            faces = self.detect_faces(mp_image, timestamp_ms, settings.faces)
-            self.face_found = bool(faces)
-        else:
-            self.face_found = None
-            self.tracks = []
-        if faces:
-            low, high = faces[0].pts.min(axis=0), faces[0].pts.max(axis=0)
-            self.face_box = (float(low[0]), float(low[1]), float(high[0]), float(high[1]))
-        else:
-            self.face_box = None
+        faces = sensed.faces
 
         # 0. A swapped face comes first, so everything else applies to it. Only
         # the largest face: each one costs a full run of the model.
@@ -524,31 +575,31 @@ class Effects:
 
         # Hand gestures, only looked for while one of their effects is on.
         gestures = None
-        if any(name in settings.triggers for name in GESTURE_TRIGGERS):
-            tracker = self.models.hand_tracker()
-            if tracker is not None:
-                scale = np.array([self.width, self.height], np.float32)
-                seen = tracker.detect_for_video(mp_image, timestamp_ms)
-                hands = [Hand(np.array([(p.x, p.y) for p in hand], np.float32) * scale)
-                         for hand in seen.hand_landmarks]
-                self.gestures.update(hands, dt)
-                gestures = self.gestures
-        else:
+        if sensed.hands is not None:
+            self.gestures.update(sensed.hands, dt)
+            gestures = self.gestures
+        elif not wants.hands:
             self.gestures.reset()
 
         # 3. Background and lights, using a person mask that went through the same reshape.
         person = None
         if needs_mask:
-            segment = self.models.segmenter.segment_for_video(mp_image, timestamp_ms)
-            if segment.confidence_masks:
-                mask = segment.confidence_masks[0].numpy_view()
-                mask = cv2.resize(mask, (self.width, self.height), interpolation=cv2.INTER_LINEAR)
+            if sensed.mask is not None:
+                # The model's mask is only 256 pixels wide, so it is cleaned
+                # up at a modest size and enlarged only for what needs that.
+                mask = sensed.mask
+                small = (min(self.width, 640), round(min(self.width, 640) * self.height / self.width))
+                mask = cv2.resize(mask, small, interpolation=cv2.INTER_LINEAR)
                 mask = np.clip((mask - 0.12) / 0.78, 0.0, 1.0).astype(np.float32)
-                mask = cv2.GaussianBlur(mask, (0, 0), 3.5)
+                mask = cv2.GaussianBlur(mask, (0, 0), 3.5 * small[0] / 1280.0)
                 if self.last_mask is not None:
                     mask = 0.68 * self.last_mask + 0.32 * mask
                 self.last_mask = mask
-                person = self.field.apply(mask, cv2.BORDER_REPLICATE)
+                if settings.background != "off" or self.field.box is not None:
+                    mask = cv2.resize(mask, (self.width, self.height), interpolation=cv2.INTER_LINEAR)
+                    mask = self.field.apply(mask, cv2.BORDER_REPLICATE)
+                # The lights alone are content with the small one.
+                person = mask
         else:
             self.last_mask = None
         if person is not None and settings.background != "off":
@@ -673,6 +724,98 @@ def open_capture(path: str, width: int, height: int, fps: int) -> cv2.VideoCaptu
         time.sleep(1.0)
 
 
+class Feed:
+    """Camera frames with what the models found in them, ready to be drawn.
+
+    Reading the camera (which decodes a JPEG) and running the models each
+    have a thread of their own, so the next frame is prepared while the
+    previous one is still being drawn. Frames the models are too late for
+    are skipped, never queued up.
+    """
+
+    def __init__(self, args: argparse.Namespace, effects: Effects, config: ConfigFile):
+        self.args = args
+        self.effects = effects
+        self.config = config
+        self.stop = threading.Event()
+        self.newest: np.ndarray | None = None
+        self.arrived = threading.Condition()
+        self.ready: queue.Queue = queue.Queue(maxsize=1)
+        self.threads = [threading.Thread(target=self._guard, args=(work,), daemon=True)
+                        for work in (self._read, self._sense)]
+        for thread in self.threads:
+            thread.start()
+
+    def _guard(self, work) -> None:
+        """Run a thread's loop and hand any error to `next`."""
+        try:
+            work()
+        except BaseException as error:  # noqa: BLE001 - raised again in the main thread
+            self._put(error)
+
+    def _put(self, item) -> None:
+        while not self.stop.is_set():
+            try:
+                self.ready.put(item, timeout=0.2)
+                return
+            except queue.Full:
+                pass
+
+    def _read(self) -> None:
+        args = self.args
+        capture = open_capture(args.input, args.width, args.height, args.fps)
+        try:
+            while not self.stop.is_set():
+                ok, frame = capture.read()
+                if not ok:
+                    capture.release()
+                    capture = open_capture(args.input, args.width, args.height, args.fps)
+                    continue
+                if frame.shape[:2] != (args.height, args.width):
+                    frame = cv2.resize(frame, (args.width, args.height), interpolation=cv2.INTER_AREA)
+                with self.arrived:
+                    self.newest = frame
+                    self.arrived.notify()
+        finally:
+            capture.release()
+
+    def _sense(self) -> None:
+        start = time.monotonic()
+        last_timestamp_ms = -1
+        taken_at = 0.0
+        while not self.stop.is_set():
+            with self.arrived:
+                while self.newest is None:
+                    self.arrived.wait(timeout=0.2)
+                    if self.stop.is_set():
+                        return
+                frame, self.newest = self.newest, None
+            # Hold the chosen frame rate when the camera delivers more.
+            if time.monotonic() - taken_at < 0.75 / self.args.fps:
+                continue
+            taken_at = time.monotonic()
+            timestamp_ms = max(last_timestamp_ms + 1, int((time.monotonic() - start) * 1000))
+            last_timestamp_ms = timestamp_ms
+            began = time.monotonic()
+            settings = self.config.refresh()
+            frame, sensed = self.effects.sense(frame, settings, timestamp_ms)
+            self._put((frame, sensed, settings, timestamp_ms, time.monotonic() - began))
+
+    def next(self) -> tuple[np.ndarray, Sensed | None, Settings, int, float]:
+        """The next prepared frame: picture, findings, settings, time and seconds spent."""
+        item = self.ready.get()
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+    def close(self) -> None:
+        self.stop.set()
+        with self.arrived:
+            self.arrived.notify_all()
+        for thread in self.threads:
+            thread.join(timeout=2.0)
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", required=True)
@@ -694,49 +837,35 @@ def main() -> int:
     models = VisionModels(args.model_dir)
     effects = Effects(args.width, args.height, models, args.config.with_name("eye_contact.conf"), args.neural_dir)
     config = ConfigFile(args.config)
-    capture = open_capture(args.input, args.width, args.height, args.fps)
-    start = time.monotonic()
-    window_start = start
+    sink = VirtualCameraSink(args.output, args.width, args.height, args.fps) if args.output else None
+    feed = Feed(args, effects, config)
+    window_start = time.monotonic()
     window_frames = 0
     window_busy = 0.0
-    sink = VirtualCameraSink(args.output, args.width, args.height, args.fps) if args.output else None
-    last_timestamp_ms = -1
-    next_frame_at = time.monotonic()
     try:
         print(f"effects worker ready (publishing to {args.output or 'preview only'})",
               file=sys.stderr, flush=True)
         while True:
-            ok, frame = capture.read()
-            if not ok:
-                capture.release()
-                capture = open_capture(args.input, args.width, args.height, args.fps)
-                continue
-            if frame.shape[:2] != (args.height, args.width):
-                frame = cv2.resize(frame, (args.width, args.height), interpolation=cv2.INTER_AREA)
-            timestamp_ms = max(last_timestamp_ms + 1, int((time.monotonic() - start) * 1000))
-            last_timestamp_ms = timestamp_ms
+            frame, sensed, settings, timestamp_ms, sense_busy = feed.next()
             began = time.monotonic()
-            settings = config.refresh()
-            processed = effects.process(frame, settings, timestamp_ms)
+            processed = effects.render(frame, sensed, settings, timestamp_ms)
             if sink is not None:
                 sink.send(processed)
             if preview is not None and settings.preview:
                 preview.send(processed)
             now = time.monotonic()
             window_frames += 1
-            window_busy += now - began
+            window_busy += sense_busy + now - began
             if args.status is not None and now - window_start >= 1.0:
                 write_status(args.status, window_frames / (now - window_start),
                              1000.0 * window_busy / window_frames, effects.face_found, effects.face_swap.state,
                              effects.portrait.state, effects.portrait.take_frames() / (now - window_start))
                 window_start, window_frames, window_busy = now, 0, 0.0
-            next_frame_at += 1.0 / args.fps
-            time.sleep(max(0.0, next_frame_at - time.monotonic()))
     except (KeyboardInterrupt, BrokenPipeError):
         # A closed preview pipe means the control center went away.
         return 0
     finally:
-        capture.release()
+        feed.close()
         if sink is not None:
             sink.close()
         effects.face_swap.close()

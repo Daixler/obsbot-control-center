@@ -122,7 +122,9 @@ Amounts are `0..1` unless noted. Names must match between
 
 ## Order of operations
 
-`Effects.process` in `processor.py` handles one camera frame. If a hold is on
+`Effects.process` in `processor.py` handles one camera frame, in two halves:
+`sense` orients the frame and runs the models on it, `render` draws the
+effects. If a hold is on
 it returns the frozen frame or the away card and does nothing else — no
 detection runs and nothing live leaves the worker. Otherwise:
 
@@ -210,6 +212,20 @@ GUI side (`crates/obsbot-gui/src/`):
 - **LUTs** are expanded once into a table with an entry for every 24-bit
   colour (about 67 MB while a LUT is selected), so grading a frame is a single
   lookup.
+- **The worker is a three-stage pipeline** (`Feed` in `processor.py`). One
+  thread reads the camera (which decodes a JPEG), one runs `Effects.sense`
+  (face landmarks, person mask, hands), and the main thread runs
+  `Effects.render` and writes the result. The models take about 14 ms and the
+  effects 20 to 30 ms at 1080p, so one after the other they missed 30 fps;
+  side by side they hold it, at the price of one frame of delay. `sense` and
+  `render` therefore must not share state: what `sense` finds travels in a
+  `Sensed` object, and a frame the models are too late for is dropped, never
+  queued. `frame_ms` in the status file is the work of both halves added up,
+  so it can exceed the frame interval while the rate holds.
+- **Cost should not grow with the output size where the result is soft
+  anyway.** The lighting maps are 320 pixels wide and the person mask is
+  cleaned up at 640 at any output size, and both are enlarged as integers;
+  skin smoothing blends in 8-bit arithmetic.
 - **MediaPipe's audio support is kept out of the worker** by blocking the
   `sounddevice` import. It opened a connection to the sound server that the
   worker never used, and closing it at exit aborted the process when the
