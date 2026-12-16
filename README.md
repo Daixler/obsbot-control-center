@@ -76,7 +76,7 @@ elsewhere, select **OBSBOT Virtual Camera** in the receiving application.
 | **Funny** | Big head, tiny face, bug eyes, alien, big mouth, big nose, chipmunk cheeks and swirl; *Face swap* wears the face from a photo and *Animated photo* shows a photo or painting that moves like you (both need an optional GPU runtime, see [Installing](#installing)) |
 | **Magic** | Effects set off by your expression: smile for hearts, open your mouth for a rainbow, raise your eyebrows for jiggling question marks, blow a kiss for flying hearts, look concerned for a thundercloud with rain and lightning (with a sensitivity slider), clap for rising clapping hands, raise your index finger for a light bulb and an explosion of stars, shake your fist for fireworks |
 | **Paint** | Face paint that keeps your natural shading: hero mask, anon mask, clown, skull, zombie, gold and freckles; plus an anonymiser that pixelates, blurs or blacks out your eyes or whole face |
-| **Scene** | Background blur or a picture from a thumbnail library (six bundled, add your own); **auto-framing** that keeps you centred; how many people to follow (1–4); mirror and flip; a **name badge** with name and title, whose design you control (five styles, title below or on one line, six positions, size, edge distance, colour, panel opacity, any installed font, bold and capitals); a corner **logo** |
+| **Scene** | Background blur or a picture from a thumbnail library (six bundled, add your own); **auto-framing** that keeps you centred; how many people to follow (1–4); mirror and flip; a **name badge** with name, title and company, shown always or for 5–60 seconds when a call starts, whose design you control (five styles, title below or on one line, six positions, size, edge distance, colour, panel opacity, any installed font, bold and capitals); a corner **logo** |
 
 Everything that is switched on appears as a removable chip above the preview,
 each tab has its own **Reset**, and clicking a slider's value restores its
@@ -145,6 +145,11 @@ either is on. The message is set under **App → Away message**.
 *Enter privacy mode*, in the connection card at the top of every panel, puts
 the camera itself to sleep; the same button wakes it.
 
+**Introducing yourself.** Set the name badge (**Scene** tab) to *When a call
+starts* and it slides in as soon as an app opens the virtual camera, then
+leaves again. A meeting lobby already opens the camera, so if you wait there
+use *Show it now* or `obsbotctl app badge` once you have joined.
+
 **Always ready.** In the **App** panel:
 
 - *Start with* a chosen profile, so yesterday's effects never follow you into
@@ -171,6 +176,7 @@ obsbotctl app privacy toggle      # camera sleep
 obsbotctl app effects toggle
 obsbotctl app profile Meeting     # or: profile next / profile previous
 obsbotctl app position Whiteboard
+obsbotctl app badge               # show the name badge now
 obsbotctl app show                # or: hide, quit, status
 ```
 

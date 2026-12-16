@@ -1071,6 +1071,30 @@ fn scene_tab(
             .char_limit(80)
             .desired_width(f32::INFINITY),
     );
+    ui.add(
+        egui::TextEdit::singleline(&mut session.badge_company)
+            .hint_text("Company (optional)")
+            .char_limit(60)
+            .desired_width(f32::INFINITY),
+    );
+    let mut when = usize::from(session.badge_intro);
+    let labels = ["Always".to_owned(), "When a call starts".to_owned()];
+    if segmented(ui, &labels, &mut when) {
+        session.badge_intro = when == 1;
+        // Show at once what was just chosen.
+        session.badge_cue += 1;
+    }
+    if session.badge_intro {
+        ui.add(egui::Slider::new(&mut session.badge_seconds, 5..=60).text("seconds"));
+        if settings.badge && ui.button("Show it now").clicked() {
+            session.badge_cue += 1;
+        }
+        hint(
+            ui,
+            "Slides in when an app opens the virtual camera. Waiting in a lobby counts as \
+             the start: use “Show it now” or obsbotctl app badge once you are in.",
+        );
+    }
     ui.collapsing(RichText::new("Badge design").color(TEXT_MUTED), |ui| {
         badge_design(ui, &mut session.badge_design, fonts);
     });

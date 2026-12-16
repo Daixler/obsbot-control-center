@@ -108,7 +108,9 @@ Amounts are `0..1` unless noted. Names must match between
 | `auto_enhance` | amount; exposure and white-balance correction |
 | `autoframe_on`, `autoframe` | flag; tightness 0 (wide) .. 1 (close-up) |
 | `faces` | 1..4 people to follow |
-| `badge`, `badge_name`, `badge_title` | flag and texts for the name badge |
+| `badge`, `badge_name`, `badge_title`, `badge_company` | flag and texts for the name badge |
+| `badge_when`, `badge_seconds` | `always` or `intro`; with `intro`, how long the badge stays after a cue |
+| `badge_cue` | any value; a change shows an `intro` badge (the app changes it when the first program opens the virtual camera, and for `obsbotctl app badge`) |
 | `badge_style`, `badge_layout` | `bar`, `underline`, `pill`, `block`, `plain`; `stacked`, `inline` |
 | `badge_position` | `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center`, `bottom-right` |
 | `badge_size`, `badge_margin`, `badge_opacity` | amounts |

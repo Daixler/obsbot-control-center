@@ -98,6 +98,11 @@ class Settings:
     badge: bool = False
     badge_name: str = ""
     badge_title: str = ""
+    badge_company: str = ""
+    # "always", or "intro": only for a while after each change of `badge_cue`.
+    badge_when: str = "always"
+    badge_seconds: float = 15.0
+    badge_cue: str = ""
     badge_font: str = ""
     badge_bold: bool = True
     badge_caps: bool = False
@@ -130,6 +135,7 @@ _UNIT_FIELDS = ("look_strength", "grain", "vignette", "glow", "smoothing", "slim
 _SIGNED_FIELDS = ("skin_tone", "light_x", "light_y", "light_warmth")
 _NAME_FIELDS = ("background", "background_path", "look", "eye_color", "lip_color", "distortion", "mask",
                 "light_rim_color", "question_color", "star_color", "lut", "anonymise", "anonymise_style", "badge_name", "badge_title",
+                "badge_company", "badge_when", "badge_cue",
                 "badge_font", "badge_position", "badge_style", "badge_layout", "badge_accent",
                 "logo", "keystone", "hold", "hold_text", "eye_contact_calibrate", "face_swap_source",
                 "portrait_source", "portrait_rest")
@@ -158,6 +164,7 @@ def parse_settings(text: str) -> Settings:
         setattr(settings, name, values.get(name, "").lower() in ("1", "true", "yes", "on"))
     settings.badge_bold = values.get("badge_bold", "true").lower() not in ("0", "false", "no", "off")
     settings.preview = values.get("preview", "true").lower() not in ("0", "false", "no", "off")
+    settings.badge_seconds = clamp_float(values.get("badge_seconds"), settings.badge_seconds, 1.0, 600.0)
     try:
         settings.faces = max(1, min(MAX_FACES, int(values.get("faces", "1"))))
     except ValueError:
@@ -393,6 +400,7 @@ class Effects:
         self.tracks: list[TrackedFace] = []
         self.lights = Lights(width, height)
         self.anonymiser = Anonymiser()
+        self.badge = overlay.BadgeTimer()
         self.enhance = AutoEnhance()
         self.keystone = Keystone(width, height)
         self.autoframe = AutoFrame(width, height)
@@ -637,8 +645,10 @@ class Effects:
             self.autoframe.reset()
         if settings.logo:
             overlay.draw_logo(frame, settings.logo)
-        if settings.badge:
-            overlay.draw_badge(frame, settings.badge_name, settings.badge_title, badge_design(settings))
+        shown = self.badge.step(settings.badge, settings.badge_when, settings.badge_seconds, settings.badge_cue, dt)
+        if shown > 0.0:
+            name, title = overlay.badge_lines(settings.badge_name, settings.badge_title, settings.badge_company)
+            overlay.draw_badge(frame, name, title, badge_design(settings), shown)
         return frame
 
     def composite_background(self, frame: np.ndarray, mask: np.ndarray, settings: Settings) -> np.ndarray:

@@ -741,6 +741,10 @@ pub enum BeautyPreset {
 
 const ON: f32 = 0.01;
 
+/// How long the name badge stays when it is only shown at the start of a
+/// call, in seconds.
+pub const BADGE_SECONDS: u32 = 15;
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct EffectSettings {
     pub background: usize,
@@ -1423,6 +1427,12 @@ pub struct Session {
     pub portrait_rest: u64,
     pub badge_name: String,
     pub badge_title: String,
+    pub badge_company: String,
+    /// Show the badge for `badge_seconds` when a call starts, not all the time.
+    pub badge_intro: bool,
+    pub badge_seconds: u32,
+    /// Changed to show the badge now.
+    pub badge_cue: u64,
     pub badge_design: BadgeDesign,
     pub logo_path: String,
 }
@@ -1443,6 +1453,13 @@ impl Session {
             portrait_rest: 0,
             badge_name: text("badge_name", ""),
             badge_title: text("badge_title", ""),
+            badge_company: text("badge_company", ""),
+            badge_intro: values.get("badge_when") == Some(&"intro"),
+            badge_seconds: values
+                .get("badge_seconds")
+                .and_then(|value| value.parse::<u32>().ok())
+                .map_or(BADGE_SECONDS, |seconds| seconds.clamp(5, 60)),
+            badge_cue: 0,
             badge_design: BadgeDesign::from_values(values),
             logo_path: text("logo_path", ""),
         }
@@ -1616,6 +1633,15 @@ impl EffectsController {
         put("portrait_rest", &session.portrait_rest);
         put("badge_name", &one_line(&session.badge_name));
         put("badge_title", &one_line(&session.badge_title));
+        put("badge_company", &one_line(&session.badge_company));
+        let when = if session.badge_intro {
+            "intro"
+        } else {
+            "always"
+        };
+        put("badge_when", &when);
+        put("badge_seconds", &session.badge_seconds);
+        put("badge_cue", &session.badge_cue);
         out.push_str(&session.badge_design.to_config());
         let mut put = |key: &str, value: &dyn std::fmt::Display| {
             out.push_str(&format!("{key}={value}\n"));
@@ -1748,6 +1774,26 @@ impl EffectsController {
                 let _ = self.start(input, preview);
             }
         }
+    }
+
+    /// Note how many programs watch the virtual camera. The first one to open
+    /// it marks the start of a call, which is when the name badge introduces you.
+    pub fn set_viewers(&mut self, viewers: usize) {
+        let started = self.viewers == 0 && viewers > 0;
+        self.viewers = viewers;
+        if started && self.settings.badge && self.session.badge_intro {
+            self.session.badge_cue += 1;
+            if let Err(error) = self.save() {
+                self.fail(format!("Could not save effects: {error}"));
+            }
+        }
+    }
+
+    /// Show the name badge for a while now, switching it on if need be.
+    pub fn introduce(&mut self, input: Option<&Path>, preview: &mut Preview) {
+        self.settings.badge = true;
+        self.session.badge_cue += 1;
+        self.settings_changed(input, preview);
     }
 
     /// Tell the controller whether the app window is open. With it closed the
@@ -2216,8 +2262,36 @@ mod tests {
         // Session options survive a reload; transient ones do not.
         let values = parse_lines(&config);
         let restored = Session::from_values(&values);
+        assert!(!restored.badge_intro && restored.badge_seconds == BADGE_SECONDS);
         assert!(restored.mirror && restored.keystone.is_none() && restored.hold == Hold::Off);
         assert_eq!(restored.logo_path, "/logos/acme.png");
+    }
+
+    #[test]
+    fn a_call_starting_cues_the_badge_only_when_asked_to() {
+        let mut effects = EffectsController::for_tests();
+        std::fs::create_dir_all(effects.config_path.parent().unwrap()).unwrap();
+        effects.settings.badge = true;
+        effects.session.badge_company = "Analytical\nEngines".into();
+        effects.set_viewers(1);
+        assert_eq!(effects.session.badge_cue, 0, "the badge is always on");
+        effects.set_viewers(0);
+        effects.session.badge_intro = true;
+        effects.session.badge_seconds = 20;
+        effects.set_viewers(1);
+        effects.set_viewers(2);
+        assert_eq!(effects.session.badge_cue, 1, "only the first viewer counts");
+        effects.set_viewers(0);
+        effects.set_viewers(1);
+        let config = effects.worker_config();
+        assert!(config.contains("badge_when=intro\nbadge_seconds=20\nbadge_cue=2\n"));
+        let restored = Session::from_values(&parse_lines(&config));
+        assert!(restored.badge_intro && restored.badge_seconds == 20);
+        assert_eq!(restored.badge_company, "Analytical Engines");
+        effects.settings.badge = false;
+        effects.set_viewers(0);
+        effects.set_viewers(1);
+        assert_eq!(effects.session.badge_cue, 2, "the badge is off");
     }
 
     #[test]

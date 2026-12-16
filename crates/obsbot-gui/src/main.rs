@@ -596,11 +596,11 @@ impl Core {
             });
         }
         let session = self.monitor.session();
-        self.effects.viewers = if self.effects.publishing {
+        self.effects.set_viewers(if self.effects.publishing {
             session.viewers
         } else {
             0
-        };
+        });
         self.monitor.watch_camera(self.input());
         // In use: another program has the picture or the camera itself open,
         // or someone worked in this window a moment ago.
@@ -722,6 +722,7 @@ impl Core {
                 let sleep = switch.apply(self.state.sleeping);
                 self.set_sleep(sleep);
             }
+            Command::Badge => self.effects.introduce(input, &mut self.preview),
             Command::Position(name) => {
                 let wanted = name.trim().to_lowercase();
                 let found = self
