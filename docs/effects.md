@@ -214,6 +214,12 @@ GUI side (`crates/obsbot-gui/src/`):
   (`AutoSleep` in `automation.rs`), and the camera takes about three seconds
   to report a sleep or wake, so `Core` trusts its own command for a few
   seconds before believing the camera again.
+- **"In use" for auto-privacy** means another program holds the virtual
+  camera or the camera's own device node (`Monitor` scans `/proc/*/fd`,
+  leaving out this app and its child processes), or the window is open and
+  was clicked, scrolled or typed in within `sleep_idle_minutes`. Pointer
+  movement alone does not count, and neither does the window merely being
+  open.
 - **A camera that drops off USB can come back under another device node**
   (`/dev/video0` became `/dev/video1` on the test machine). `Core::tick`
   looks for it every two seconds while it is gone and, when it is back,

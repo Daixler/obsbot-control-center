@@ -176,9 +176,12 @@ obsbotctl app show                # or: hide, quit, status
 For Hyprland: `bind = SUPER, F9, exec, obsbotctl app brb`.
 
 **Automatic privacy** (App panel, both off by default): sleep the camera while
-the screen is locked, and sleep it when nothing is watching — that is, when
-this window is closed and no other program has the virtual camera open. The
-camera wakes by itself afterwards, unless you put it to sleep yourself.
+the screen is locked, and sleep it when nothing is using it. The camera stays
+awake while another program has the virtual camera or the camera itself open,
+and for a few minutes (three by default, adjustable) after you last clicked or
+typed in this window; with the window closed it sleeps after 20 seconds. It
+wakes by itself when it is needed again or you use the window, unless you put
+it to sleep yourself.
 
 **Camera settings that stick.** Zoom, field of view, tracking mode, exposure,
 white balance and the other Image settings are saved as you change them and

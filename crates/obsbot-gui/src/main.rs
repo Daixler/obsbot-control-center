@@ -303,6 +303,8 @@ struct Core {
     monitor: Monitor,
     auto_sleep: AutoSleep,
     watching_virtual_camera: bool,
+    /// When the window was last clicked or typed in, or a command arrived.
+    last_activity: Instant,
     commands: Receiver<Command>,
     tray: Option<TrayIcon>,
     status: Arc<Mutex<ipc::Shared>>,
@@ -344,6 +346,7 @@ impl Core {
             monitor: Monitor::start(),
             auto_sleep: AutoSleep::default(),
             watching_virtual_camera: false,
+            last_activity: Instant::now(),
             commands,
             tray,
             status,
@@ -529,6 +532,7 @@ impl Core {
 
     fn set_window_open(&mut self, open: bool) {
         self.window_open = open;
+        self.last_activity = Instant::now();
         self.sync_preview();
         if !open {
             // Textures belong to the window that is going away.
@@ -597,7 +601,12 @@ impl Core {
         } else {
             0
         };
-        let in_use = self.window_open || session.viewers > 0;
+        self.monitor.watch_camera(self.input());
+        // In use: another program has the picture or the camera itself open,
+        // or someone worked in this window a moment ago.
+        let idle_limit = Duration::from_secs(u64::from(self.app.sleep_idle_minutes) * 60);
+        let attended = self.window_open && self.last_activity.elapsed() < idle_limit;
+        let in_use = attended || session.viewers > 0 || session.camera_users > 0;
         if self.dev.is_some() {
             let action = self.auto_sleep.step(
                 dt,
@@ -676,6 +685,7 @@ impl Core {
 
     /// Carry out a command from the tray or the command line.
     fn handle(&mut self, command: Command) {
+        self.last_activity = Instant::now();
         let input = self.input();
         let input = input.as_deref();
         match command {
@@ -888,6 +898,22 @@ impl eframe::App for App {
 
 impl Core {
     fn ui(&mut self, ctx: &egui::Context) {
+        // Clicks, keys and scrolling count as using the window; merely moving
+        // the pointer across it does not.
+        let touched = ctx.input(|input| {
+            input.pointer.any_down()
+                || input.events.iter().any(|event| {
+                    matches!(
+                        event,
+                        egui::Event::Key { .. }
+                            | egui::Event::Text(_)
+                            | egui::Event::MouseWheel { .. }
+                    )
+                })
+        });
+        if touched {
+            self.last_activity = Instant::now();
+        }
         // Ctrl+1 … Ctrl+9 switch effect profiles from anywhere in the window.
         const DIGITS: [egui::Key; profiles::SHORTCUTS] = [
             egui::Key::Num1,
