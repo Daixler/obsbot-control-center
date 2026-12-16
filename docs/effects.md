@@ -210,6 +210,10 @@ GUI side (`crates/obsbot-gui/src/`):
 - **LUTs** are expanded once into a table with an entry for every 24-bit
   colour (about 67 MB while a LUT is selected), so grading a frame is a single
   lookup.
+- **MediaPipe's audio support is kept out of the worker** by blocking the
+  `sounddevice` import. It opened a connection to the sound server that the
+  worker never used, and closing it at exit aborted the process when the
+  sound server had restarted in between.
 - **Auto-privacy only wakes a camera it put to sleep itself**
   (`AutoSleep` in `automation.rs`), and the camera takes about three seconds
   to report a sleep or wake, so `Core` trusts its own command for a few

@@ -13,7 +13,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
-import mediapipe as mp
+
+# MediaPipe imports `sounddevice` for its audio tasks, which opens an audio
+# connection this worker never uses and closes it at exit. When the sound
+# server had restarted in between, that close aborted the whole process.
+sys.modules.setdefault("sounddevice", None)
+import mediapipe as mp  # noqa: E402
 import numpy as np
 
 import beauty
