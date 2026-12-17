@@ -30,6 +30,7 @@ import stickers
 from enhance import AutoEnhance
 from framing import AutoFrame, Keystone
 from landmarks import Face, LandmarkSmoother
+from matte import Matte
 from lighting import Lights
 from looks import Grader
 from privacy import Anonymiser
@@ -379,7 +380,7 @@ class Sensed:
 
     def __init__(self):
         self.faces: list[Face] = []
-        # The segmenter's raw person mask, if one was asked for.
+        # The outline of the person, if one was asked for.
         self.mask: np.ndarray | None = None
         # `None` unless hands were looked for and the tracker is available.
         self.hands: list[Hand] | None = None
@@ -394,7 +395,7 @@ class Effects:
         self.eye_contact = EyeContact(eye_calibration)
         self.face_swap = FaceSwap(neural_dir, models.model_dir / "face_landmarker.task")
         self.portrait = Portrait(neural_dir, models.model_dir / "face_landmarker.task", width, height)
-        self.last_mask: np.ndarray | None = None
+        self.matte = Matte(width, height)
         self.background_path = ""
         self.background_image: np.ndarray | None = None
         self.field = WarpField(width, height)
@@ -501,8 +502,9 @@ class Effects:
         if wants.mask:
             segment = self.models.segmenter.segment_for_video(mp_image, timestamp_ms)
             if segment.confidence_masks:
-                # A copy: the model reuses this memory for its next frame.
-                sensed.mask = segment.confidence_masks[0].numpy_view().copy()
+                sensed.mask = self.matte.refine(segment.confidence_masks[0].numpy_view(), frame)
+        else:
+            self.matte.reset()
         return frame, sensed
 
     def render(self, frame: np.ndarray, sensed: Sensed | None, settings: Settings, timestamp_ms: int) -> np.ndarray:
@@ -533,7 +535,7 @@ class Effects:
         self.last_time_s = time_s
         wants = Wants(settings)
         reshape, eye_contact, distortion, paint = wants.reshape, wants.eye_contact, wants.distortion, wants.paint
-        lit, hidden, needs_mask = wants.lit, wants.hidden, wants.mask
+        lit, hidden = wants.lit, wants.hidden
         self.eye_contact.calibrate_on_change(settings.eye_contact_calibrate)
         faces = sensed.faces
 
@@ -549,7 +551,8 @@ class Effects:
         if stand_in is not None:
             frame = stand_in
             faces = []
-            needs_mask = lit = hidden = False
+            sensed.mask = None
+            lit = hidden = False
 
         # 1. Paint on the untouched faces so makeup follows any later reshaping.
         for face in faces:
@@ -596,25 +599,12 @@ class Effects:
 
         # 3. Background and lights, using a person mask that went through the same reshape.
         person = None
-        if needs_mask:
-            if sensed.mask is not None:
-                # The model's mask is only 256 pixels wide, so it is cleaned
-                # up at a modest size and enlarged only for what needs that.
-                mask = sensed.mask
-                small = (min(self.width, 640), round(min(self.width, 640) * self.height / self.width))
-                mask = cv2.resize(mask, small, interpolation=cv2.INTER_LINEAR)
-                mask = np.clip((mask - 0.12) / 0.78, 0.0, 1.0).astype(np.float32)
-                mask = cv2.GaussianBlur(mask, (0, 0), 3.5 * small[0] / 1280.0)
-                if self.last_mask is not None:
-                    mask = 0.68 * self.last_mask + 0.32 * mask
-                self.last_mask = mask
-                if settings.background != "off" or self.field.box is not None:
-                    mask = cv2.resize(mask, (self.width, self.height), interpolation=cv2.INTER_LINEAR)
-                    mask = self.field.apply(mask, cv2.BORDER_REPLICATE)
-                # The lights alone are content with the small one.
-                person = mask
-        else:
-            self.last_mask = None
+        if sensed.mask is not None:
+            person = sensed.mask
+            # The lights alone are content with the small mask.
+            if settings.background != "off" or self.field.box is not None:
+                person = cv2.resize(person, (self.width, self.height), interpolation=cv2.INTER_LINEAR)
+                person = self.field.apply(person, cv2.BORDER_REPLICATE)
         if person is not None and settings.background != "off":
             frame = self.composite_background(frame, person, settings)
         if lit:

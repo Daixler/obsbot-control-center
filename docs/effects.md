@@ -177,6 +177,7 @@ detection runs and nothing live leaves the worker. Otherwise:
 | `privacy.py` | The anonymiser, including holding the hidden area when tracking drops |
 | `art.py` | Procedurally drawn sprites (no image assets) and the sprite blitter |
 | `stickers.py` | Where each sprite sits relative to the head |
+| `matte.py` | Cleans up the person outline: decides unsure areas, drops specks, follows edges in the picture |
 | `snow.py` | Falling snow: flakes in four depths, wind, and toning down a bright wall so that white flakes show |
 | `triggers.py` | Expression-triggered particles, rainbow and storm cloud; applause and idea effects |
 | `gaze.py` | Eye contact: moves each iris, inside the eye opening only, to its calibrated looking-at-the-lens position |
@@ -234,8 +235,16 @@ GUI side (`crates/obsbot-gui/src/`):
   so it can exceed the frame interval while the rate holds.
 - **Cost should not grow with the output size where the result is soft
   anyway.** The lighting maps are 320 pixels wide and the person mask is
-  cleaned up at 640 at any output size, and both are enlarged as integers;
+  cleaned up at 640 (`matte.py`) at any output size, and both are enlarged as integers;
   skin smoothing blends in 8-bit arithmetic.
+- **The person mask is decided, not used as it comes.** The model marks
+  things close to a person (a chair, a lamp on the wall) as half person, and
+  blending by that number lets the room shine through a replaced background.
+  `matte.py` therefore calls everything either person or room, with a narrow
+  soft edge, removes specks too small to be a hand, and measures "sure"
+  against how sure the model is of the person as a whole, so poor light does
+  not punch holes into them. Small changes are averaged over time; large ones
+  count at once, or the room would show where somebody just left.
 - **MediaPipe's audio support is kept out of the worker** by blocking the
   `sounddevice` import. It opened a connection to the sound server that the
   worker never used, and closing it at exit aborted the process when the
