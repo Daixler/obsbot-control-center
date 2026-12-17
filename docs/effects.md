@@ -48,6 +48,12 @@ With the window closed, or in the compact controls-only layout (`compact` in
 sending frames; if no virtual camera exists it stops the worker altogether
 and restarts it when the preview returns.
 
+Switching the layout resizes the window. If `obsbot-pop-window`
+(`scripts/hyprland-pop-window.sh`, installed on Omarchy only) sits next to the
+program, it is then run with `--refresh` to fit a popped-out window again: an
+app cannot place its own window on Wayland. Its `band_width` must match
+`COMPACT_WIDTH` in `main.rs`.
+
 `Core` looks for the loopback device once a second. `Broadcast` in
 `effects.rs` turns device, worker and viewer count into the state shown on
 the effects card, and when the device appears while effects run in the

@@ -892,6 +892,7 @@ impl eframe::App for App {
             let (size, min_size) = window_sizes(core.app.compact);
             ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(min_size.into()));
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size.into()));
+            refit_popped_out_window();
         }
         core.ui(ctx);
     }
@@ -1031,6 +1032,22 @@ impl Core {
 /// grows when the window is larger.
 const COMPACT_WIDTH: f32 = 380.0;
 const COMPACT_MAX_WIDTH: f32 = 560.0;
+
+/// A popped-out window on Omarchy is a band along the edge of the screen or
+/// centred, depending on the layout. An app cannot place its own window on
+/// Wayland, so the helper installed next to it does; without it nothing happens.
+fn refit_popped_out_window() {
+    let Some(helper) = std::env::current_exe()
+        .ok()
+        .map(|program| program.with_file_name("obsbot-pop-window"))
+        .filter(|helper| helper.exists())
+    else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new(helper).arg("--refresh").status();
+    });
+}
 
 /// Window size and minimum size for the full and the compact layout.
 fn window_sizes(compact: bool) -> ([f32; 2], [f32; 2]) {

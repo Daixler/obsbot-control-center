@@ -139,6 +139,14 @@ The on-air status and the step-away buttons move into the column. With the
 preview hidden the app stops drawing pictures for itself, so effects keep
 running only when the virtual camera is set up.
 
+On Omarchy, Super+O can pop the controls out as a narrow band along the right
+edge of the screen, as high as the screen. Put this in
+`~/.config/hypr/bindings.lua`; every other window pops out as before:
+
+```lua
+o.rebind("SUPER + O", "Pop window out (float & pin)", "obsbot-pop-window")
+```
+
 **Stepping away.** *Be right back* and *Freeze*, above the preview, replace
 your picture with an away card or the last frame. Nothing live is sent while
 either is on. The message is set under **App → Away message**.
