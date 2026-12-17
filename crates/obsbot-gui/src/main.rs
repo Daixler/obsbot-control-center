@@ -947,7 +947,8 @@ impl Core {
                 )
                 .show(ctx, |ui| {
                     // Fill a narrow window; stay readable in a wide tile.
-                    ui.set_max_width(COMPACT_MAX_WIDTH);
+                    // egui would widen the column if this were more than fits.
+                    ui.set_max_width(ui.available_width().min(COMPACT_MAX_WIDTH));
                     self.side_ui(ui);
                 });
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
