@@ -102,6 +102,7 @@ Amounts are `0..1` unless noted. Names must match between
 | `stickers` | comma-separated: `sunglasses`, `heart_glasses`, `dog`, `cat`, `bunny`, `moustache`, `crown`, `party_hat`, `top_hat`, `halo`, `horns`, `santa_hat`, `antlers`, `clown_nose` |
 | `snow`, `snow_amount`, `snow_wind` | flag; amount; `-1` (left) .. `1` (right) |
 | `snow_react` | flag; movements in front of the camera blow the flakes about |
+| `snow_behind` | flag; no flakes in front of the person: they fall behind instead, and those close to the lens are left out |
 | `face_swap`, `face_swap_source` | flag; path of the photo whose face is swapped in |
 | `portrait`, `portrait_source` | flag; path of the photo that is shown moving like the person in view |
 | `portrait_body` | flag; the person in the photo also follows where the live person moves in the frame |
@@ -156,7 +157,7 @@ detection runs and nothing live leaves the worker. Otherwise:
    then the far **snow** (`snow.py`), which falls behind the person.
 6. **Anonymise** (`privacy.py`), late, so nothing drawn earlier shows through.
 7. **Stickers** on every face; **expression triggers** on the largest; then
-   the near snow, in front of everything so far.
+   the near snow, in front of everything so far (none with `snow_behind`).
 8. **Colour**: LUT, look, glow, vignette, grain.
 9. **Auto-framing** (`framing.py`), then **logo and name badge**
    (`overlay.py`) last, so branding is never cropped, graded or mirrored.

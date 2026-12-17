@@ -80,6 +80,8 @@ class Settings:
     snow_wind: float = 0.2
     # Movements in front of the camera blow the flakes about.
     snow_react: bool = False
+    # No flakes in front of the person.
+    snow_behind: bool = False
     distortion: str = "none"
     distortion_strength: float = 0.6
     mask: str = "none"
@@ -147,8 +149,8 @@ _NAME_FIELDS = ("background", "background_path", "look", "eye_color", "lip_color
                 "badge_font", "badge_position", "badge_style", "badge_layout", "badge_accent",
                 "logo", "keystone", "hold", "hold_text", "eye_contact_calibrate", "face_swap_source",
                 "portrait_source", "portrait_rest")
-_FLAG_FIELDS = ("autoframe_on", "badge", "snow", "snow_react", "mirror", "flip", "badge_caps",
-                "face_swap", "portrait", "portrait_body")
+_FLAG_FIELDS = ("autoframe_on", "badge", "snow", "snow_react", "snow_behind", "mirror", "flip",
+                "badge_caps", "face_swap", "portrait", "portrait_body")
 _LIST_FIELDS = ("stickers", "triggers")
 
 
@@ -626,7 +628,7 @@ class Effects:
         # The far snow falls behind you and whatever you wear on your head.
         if settings.snow or self.snow.busy:
             self.snow.update(settings.snow_amount if settings.snow else 0.0, settings.snow_wind, dt, sensed.motion)
-            frame = self.snow.draw(frame, False, person)
+            frame = self.snow.draw(frame, False, person, settings.snow_behind)
 
         # 4. Anonymise late, so nothing drawn earlier can show through, then
         #    add the things that sit on top of the picture.
@@ -644,7 +646,7 @@ class Effects:
             self.triggers.update(lead, settings.triggers, dt, time_s, gestures, settings.storm_sensitivity)
             self.triggers.draw(frame, lead, time_s)
         if self.snow.busy:
-            frame = self.snow.draw(frame, True)
+            frame = self.snow.draw(frame, True, None, settings.snow_behind)
 
         # 5. The grade, so stickers and backgrounds share the look.
         frame = self.grader.apply(frame, settings.look, settings.look_strength,

@@ -729,6 +729,7 @@ fn stickers_tab(ui: &mut Ui, settings: &mut EffectSettings) {
         );
         amount(ui, "Wind", &mut settings.snow_wind, -1.0..=1.0, SNOW_WIND);
         switch_row(ui, "React to my movements", &mut settings.snow_react);
+        switch_row(ui, "Only behind me", &mut settings.snow_behind);
         hint(
             ui,
             "Falls behind and in front of you. A bright wall is toned down so the flakes show.",

@@ -153,13 +153,16 @@ class Snow:
             # A new place each time, so no pattern repeats.
             self.x[landed] = (self.x[landed] + self.phase[landed] * 1.7) % self.span
 
-    def draw(self, frame: np.ndarray, front: bool, person: np.ndarray | None = None) -> np.ndarray:
+    def draw(self, frame: np.ndarray, front: bool, person: np.ndarray | None = None,
+             only_behind: bool = False) -> np.ndarray:
         """Draw the flakes in front of the person, or those behind (`person` is
-        the 0..1 outline, at any size; without it nobody is spared).
+        the 0..1 outline, at any size; without it nobody is spared). With
+        `only_behind` the front ones fall behind too, except those close to the
+        lens, which are left out: out of focus behind somebody looks wrong.
 
         Only pixels under a flake are touched, so the cost hardly depends on
         the picture size; toning down a bright wall is the exception."""
-        if not self.busy:
+        if not self.busy or (front and only_behind):
             return frame
         if front:
             person = None
@@ -169,7 +172,11 @@ class Snow:
             frame = self._winter_light(frame, person)
         frame = np.ascontiguousarray(frame)
         weight = np.clip((self.level - self.rank) / self.share, 0.0, 1.0) * self.opacity
-        shown = (weight > 0.01) & (self.front == front)
+        shown = weight > 0.01
+        if only_behind:
+            shown[self.slices["near"]] = False
+        else:
+            shown &= self.front == front
         x = (self.x - MARGIN) * self.height
         y = (self.y - MARGIN) * self.height
         radius = self.radius * self.height
