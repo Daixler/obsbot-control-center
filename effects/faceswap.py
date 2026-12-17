@@ -7,16 +7,13 @@ keeps the worker running when the runtime is missing, still loading or fails.
 
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
-import threading
 from pathlib import Path
 
 import cv2
 import numpy as np
 
 from landmarks import FACE_OVAL, Face
+from neural import Helper, photo_landmarks
 
 SOURCE = 112
 TARGET = 128
@@ -81,8 +78,7 @@ class FaceSwap:
     def __init__(self, neural_dir: Path | None, landmark_model: Path | None = None):
         self.dir = neural_dir
         self.landmark_model = landmark_model
-        self.process: subprocess.Popen | None = None
-        self.loaded = threading.Event()
+        self.helper = Helper(neural_dir, "swap_server.py", [str(neural_dir / "models")] if neural_dir else [])
         self.failed = False
         self.source_path = ""
         self.source_sent = False
@@ -90,91 +86,36 @@ class FaceSwap:
 
     @property
     def installed(self) -> bool:
-        return (self.dir is not None and (self.dir / "venv/bin/python").is_file()
+        return (self.dir is not None and self.helper.python.is_file()
                 and all((self.dir / "models" / name).is_file() for name in MODELS))
 
-    def _environment(self) -> dict[str, str]:
-        env = dict(os.environ)
-        try:
-            for line in (self.dir / "env").read_text(encoding="utf-8").splitlines():
-                key, separator, value = line.partition("=")
-                if separator and key.strip():
-                    env[key.strip()] = value.strip()
-        except OSError:
-            pass
-        return env
-
-    def _start(self) -> None:
-        server = Path(__file__).with_name("swap_server.py")
-        self.loaded.clear()
-        self.source_sent = False
-        self.process = subprocess.Popen(
-            [str(self.dir / "venv/bin/python"), str(server), str(self.dir / "models")],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=sys.stderr, env=self._environment())
-        process = self.process
-
-        def wait_until_loaded() -> None:
-            if process.stdout.read(1) == b"R":
-                self.loaded.set()
-
-        threading.Thread(target=wait_until_loaded, daemon=True).start()
-
     def close(self) -> None:
-        if self.process is not None:
-            try:
-                self.process.stdin.close()
-                self.process.terminate()
-            except OSError:
-                pass
-            self.process = None
-        self.loaded.clear()
+        self.helper.close()
         self.source_sent = False
-
-    def _read(self, count: int) -> bytes | None:
-        data = bytearray()
-        while len(data) < count:
-            chunk = self.process.stdout.read(count - len(data))
-            if not chunk:
-                return None
-            data.extend(chunk)
-        return bytes(data)
-
-    def _ask(self, op: bytes, pixels: np.ndarray, reply: int) -> bytes | None:
-        try:
-            self.process.stdin.write(op + pixels.tobytes())
-            self.process.stdin.flush()
-            if self._read(1) != b"K":
-                return None
-            return self._read(reply) if reply else b""
-        except (OSError, ValueError):
-            return None
 
     def _source_crop(self, path: str) -> np.ndarray | None:
         """The identity photo's face, aligned for the identity model (RGB)."""
         image = cv2.imread(path, cv2.IMREAD_COLOR)
-        if image is None or self.landmark_model is None:
+        if image is None:
             return None
-        import mediapipe as mp
-        options = mp.tasks.vision.FaceLandmarkerOptions(
-            base_options=mp.tasks.BaseOptions(model_asset_path=str(self.landmark_model)), num_faces=1)
-        with mp.tasks.vision.FaceLandmarker.create_from_options(options) as detector:
-            found = detector.detect(mp.Image(
-                image_format=mp.ImageFormat.SRGB,
-                data=np.ascontiguousarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))))
-        if not found.face_landmarks:
+        pts = photo_landmarks(image, self.landmark_model)
+        if pts is None:
             return None
-        scale = np.array([image.shape[1], image.shape[0]], np.float32)
-        pts = np.array([(p.x, p.y) for p in found.face_landmarks[0]], np.float32) * scale
         matrix = alignment(pts, SOURCE)
         if matrix is None:
             return None
         crop = cv2.warpAffine(image, matrix, (SOURCE, SOURCE), flags=cv2.INTER_AREA)
         return np.ascontiguousarray(crop[:, :, ::-1])
 
+    def _fail(self) -> None:
+        self.close()
+        self.failed = True
+        self.state = "failed"
+
     def apply(self, frame: np.ndarray, face: Face | None, enabled: bool, source: str) -> None:
         """Swap the face in `frame` in place when everything needed is there."""
         if not enabled:
-            if self.process is not None:
+            if self.helper.running:
                 self.close()
             self.failed = False
             self.state = "off"
@@ -185,20 +126,19 @@ class FaceSwap:
         if self.failed:
             self.state = "failed"
             return
-        if self.process is None:
-            self._start()
-        if self.process.poll() is not None:
-            self.close()
-            self.failed = True
-            self.state = "failed"
+        if not self.helper.running:
+            self.source_sent = False
+            self.helper.start()
+        if self.helper.died:
+            self._fail()
             return
-        if not self.loaded.is_set():
+        if not self.helper.loaded.is_set():
             self.state = "loading"
             return
         if source != self.source_path or not self.source_sent:
             self.source_path = source
             crop = self._source_crop(source) if source else None
-            self.source_sent = crop is not None and self._ask(b"S", crop, 0) is not None
+            self.source_sent = crop is not None and self.helper.ask(b"S", crop.tobytes()) is not None
         if not self.source_sent:
             self.state = "no-photo"
             return
@@ -209,11 +149,9 @@ class FaceSwap:
         if matrix is None:
             return
         crop = cv2.warpAffine(frame, matrix, (TARGET, TARGET), flags=cv2.INTER_AREA)
-        reply = self._ask(b"F", np.ascontiguousarray(crop[:, :, ::-1]), TARGET * TARGET * 3)
+        reply = self.helper.ask(b"F", np.ascontiguousarray(crop[:, :, ::-1]).tobytes(), TARGET * TARGET * 3)
         if reply is None:
-            self.close()
-            self.failed = True
-            self.state = "failed"
+            self._fail()
             return
         swapped = np.frombuffer(reply, np.uint8).reshape(TARGET, TARGET, 3)[:, :, ::-1]
         paste(frame, swapped, matrix, face.pts)

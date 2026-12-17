@@ -205,7 +205,7 @@ pub const LIP_COLORS: [Tint; 7] = [
     tint("nude", "Nude", [190, 120, 105]),
 ];
 
-pub const STICKERS: [Choice; 12] = [
+pub const STICKERS: [Choice; 14] = [
     choice("sunglasses", "Shades", "🕶", "Classic dark sunglasses"),
     choice(
         "heart_glasses",
@@ -227,6 +227,18 @@ pub const STICKERS: [Choice; 12] = [
     choice("top_hat", "Top hat", "🎩", "A formal top hat"),
     choice("halo", "Angel", "😇", "A glowing halo"),
     choice("horns", "Devil", "😈", "Little red horns"),
+    choice(
+        "santa_hat",
+        "Santa",
+        "🎅",
+        "A red Christmas hat with a white bobble",
+    ),
+    choice(
+        "antlers",
+        "Reindeer",
+        "🎄",
+        "Antlers and ears — add the red nose for Rudolph",
+    ),
     choice("clown_nose", "Red nose", "🔴", "A shiny red nose"),
 ];
 
@@ -700,8 +712,10 @@ pub enum Active {
     Lights,
     Beauty,
     Sticker(usize),
+    Snow,
     Distortion,
     FaceSwap,
+    Portrait,
     Paint,
     Anonymise,
     Trigger(usize),
@@ -740,6 +754,13 @@ pub enum BeautyPreset {
 
 const ON: f32 = 0.01;
 
+pub const SNOW_AMOUNT: f32 = 0.5;
+pub const SNOW_WIND: f32 = 0.2;
+
+/// How long the name badge stays when it is only shown at the start of a
+/// call, in seconds.
+pub const BADGE_SECONDS: u32 = 15;
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct EffectSettings {
     pub background: usize,
@@ -768,12 +789,26 @@ pub struct EffectSettings {
     pub blush: f32,
     pub teeth: f32,
     pub stickers: [bool; STICKERS.len()],
+    /// Falling snow, in front of and behind the person.
+    pub snow: bool,
+    pub snow_amount: f32,
+    /// Where the snow drifts: -1 = left, 1 = right.
+    pub snow_wind: f32,
+    /// Movements in front of the camera blow the flakes about.
+    pub snow_react: bool,
+    /// No flakes in front of the person.
+    pub snow_behind: bool,
     pub distortion: usize,
     pub distortion_strength: f32,
     /// Redraw the face with the identity from `face_swap_source`.
     pub face_swap: bool,
     /// Path of the photo whose face is swapped in.
     pub face_swap_source: String,
+    /// Show the photo at `portrait_source`, moving like the person in view.
+    pub portrait: bool,
+    pub portrait_source: String,
+    /// Let the person in the photo follow where the live person moves.
+    pub portrait_body: bool,
     pub paint: usize,
     pub paint_strength: f32,
     pub anonymise: usize,
@@ -834,10 +869,18 @@ impl Default for EffectSettings {
             blush: 0.0,
             teeth: 0.0,
             stickers: [false; STICKERS.len()],
+            snow: false,
+            snow_amount: SNOW_AMOUNT,
+            snow_wind: SNOW_WIND,
+            snow_react: false,
+            snow_behind: false,
             distortion: 0,
             distortion_strength: 0.6,
             face_swap: false,
             face_swap_source: String::new(),
+            portrait: false,
+            portrait_source: String::new(),
+            portrait_body: false,
             paint: 0,
             paint_strength: 1.0,
             anonymise: 0,
@@ -907,10 +950,18 @@ impl EffectSettings {
         put("blush", &self.blush);
         put("teeth", &self.teeth);
         put("stickers", &join_enabled(&STICKERS, &self.stickers));
+        put("snow", &self.snow);
+        put("snow_amount", &self.snow_amount);
+        put("snow_wind", &self.snow_wind);
+        put("snow_react", &self.snow_react);
+        put("snow_behind", &self.snow_behind);
         put("distortion", &DISTORTIONS[self.distortion].key);
         put("distortion_strength", &self.distortion_strength);
         put("face_swap", &self.face_swap);
         put("face_swap_source", &one_line(&self.face_swap_source));
+        put("portrait", &self.portrait);
+        put("portrait_source", &one_line(&self.portrait_source));
+        put("portrait_body", &self.portrait_body);
         put("mask", &PAINTS[self.paint].key);
         put("mask_strength", &self.paint_strength);
         put("anonymise", &ANONYMISE[self.anonymise].key);
@@ -1009,6 +1060,11 @@ impl EffectSettings {
             blush: unit("blush", 0.0),
             teeth: unit("teeth", 0.0),
             stickers: defaults.stickers,
+            snow: flag(&values, "snow", false),
+            snow_amount: unit("snow_amount", defaults.snow_amount),
+            snow_wind: signed("snow_wind", defaults.snow_wind),
+            snow_react: flag(&values, "snow_react", false),
+            snow_behind: flag(&values, "snow_behind", false),
             distortion: index("distortion", &DISTORTIONS.each_ref().map(|c| c.key)),
             distortion_strength: unit("distortion_strength", defaults.distortion_strength),
             face_swap: flag(&values, "face_swap", false),
@@ -1016,6 +1072,12 @@ impl EffectSettings {
                 .get("face_swap_source")
                 .map(|value| (*value).to_owned())
                 .unwrap_or_default(),
+            portrait: flag(&values, "portrait", false),
+            portrait_source: values
+                .get("portrait_source")
+                .map(|value| (*value).to_owned())
+                .unwrap_or_default(),
+            portrait_body: flag(&values, "portrait_body", false),
             paint: index("mask", &PAINTS.each_ref().map(|c| c.key)),
             paint_strength: unit("mask_strength", defaults.paint_strength),
             anonymise: index("anonymise", &ANONYMISE.each_ref().map(|c| c.key)),
@@ -1135,6 +1197,9 @@ impl EffectSettings {
                 list.push((Active::Sticker(index), sticker.label.to_owned()));
             }
         }
+        if self.snow {
+            list.push((Active::Snow, "Snow".to_owned()));
+        }
         if self.distortion != 0 && self.distortion_strength > ON {
             list.push((
                 Active::Distortion,
@@ -1143,6 +1208,9 @@ impl EffectSettings {
         }
         if self.face_swap {
             list.push((Active::FaceSwap, "Face swap".to_owned()));
+        }
+        if self.portrait {
+            list.push((Active::Portrait, "Animated photo".to_owned()));
         }
         if self.paint != 0 && self.paint_strength > ON {
             list.push((Active::Paint, format!("{} paint", PAINTS[self.paint].label)));
@@ -1191,6 +1259,7 @@ impl EffectSettings {
             | Active::Lut
             | Active::Finish
             | Active::Backdrop
+            | Active::Snow
             | Active::Badge
             | Active::Logo => false,
             // Fill, rim and dimming work from the person outline alone.
@@ -1226,8 +1295,10 @@ impl EffectSettings {
                 self.teeth = 0.0;
             }
             Active::Sticker(index) => self.stickers[index] = false,
+            Active::Snow => self.snow = false,
             Active::Distortion => self.distortion = 0,
             Active::FaceSwap => self.face_swap = false,
+            Active::Portrait => self.portrait = false,
             Active::Paint => self.paint = 0,
             Active::Anonymise => self.anonymise = 0,
             Active::Trigger(index) => self.triggers[index] = false,
@@ -1275,7 +1346,13 @@ impl EffectSettings {
                 self.autoframe = defaults.autoframe;
                 self.faces = defaults.faces;
             }
-            Group::Lights | Group::Beauty | Group::Stickers => {}
+            Group::Stickers => {
+                self.snow_amount = defaults.snow_amount;
+                self.snow_wind = defaults.snow_wind;
+                self.snow_react = defaults.snow_react;
+                self.snow_behind = defaults.snow_behind;
+            }
+            Group::Lights | Group::Beauty => {}
         }
     }
 
@@ -1312,8 +1389,8 @@ fn group_of(active: Active) -> Group {
         Active::Look | Active::Lut | Active::Finish => Group::Looks,
         Active::AutoCorrect | Active::Lights => Group::Lights,
         Active::Beauty => Group::Beauty,
-        Active::Sticker(_) => Group::Stickers,
-        Active::Distortion | Active::FaceSwap => Group::Funny,
+        Active::Sticker(_) | Active::Snow => Group::Stickers,
+        Active::Distortion | Active::FaceSwap | Active::Portrait => Group::Funny,
         Active::Trigger(_) => Group::Magic,
         Active::Paint | Active::Anonymise => Group::Paint,
         Active::Backdrop | Active::AutoFrame | Active::Badge | Active::Logo => Group::Backdrop,
@@ -1326,12 +1403,15 @@ pub struct WorkerStatus {
     pub fps: f32,
     /// `None` when no enabled effect is looking for a face.
     pub face: Option<bool>,
-    pub swap: Swap,
+    pub swap: ModelState,
+    pub portrait: ModelState,
+    /// Pictures per second the animated photo's model manages.
+    pub portrait_fps: f32,
 }
 
-/// What the worker reports about the face swap.
+/// What the worker reports about an effect that runs a model on the GPU.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Swap {
+pub enum ModelState {
     #[default]
     Off,
     /// The optional runtime is not installed.
@@ -1353,15 +1433,26 @@ impl WorkerStatus {
                 "no" => Some(false),
                 _ => None,
             },
-            swap: match values.get("swap").copied() {
-                Some("missing") => Swap::Missing,
-                Some("loading") => Swap::Loading,
-                Some("no-photo") => Swap::NoPhoto,
-                Some("ready") => Swap::Ready,
-                Some("failed") => Swap::Failed,
-                _ => Swap::Off,
-            },
+            swap: ModelState::parse(values.get("swap").copied()),
+            portrait: ModelState::parse(values.get("portrait").copied()),
+            portrait_fps: values
+                .get("portrait_fps")
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(0.0),
         })
+    }
+}
+
+impl ModelState {
+    fn parse(value: Option<&str>) -> Self {
+        match value {
+            Some("missing") => Self::Missing,
+            Some("loading") => Self::Loading,
+            Some("no-photo") => Self::NoPhoto,
+            Some("ready") => Self::Ready,
+            Some("failed") => Self::Failed,
+            _ => Self::Off,
+        }
     }
 }
 
@@ -1383,8 +1474,16 @@ pub struct Session {
     pub hold_text: String,
     /// Changed to ask the worker to measure where the eyes rest on the lens.
     pub eye_calibration: u64,
+    /// Changed to ask the worker to take a new resting pose for the animated photo.
+    pub portrait_rest: u64,
     pub badge_name: String,
     pub badge_title: String,
+    pub badge_company: String,
+    /// Show the badge for `badge_seconds` when a call starts, not all the time.
+    pub badge_intro: bool,
+    pub badge_seconds: u32,
+    /// Changed to show the badge now.
+    pub badge_cue: u64,
     pub badge_design: BadgeDesign,
     pub logo_path: String,
 }
@@ -1402,8 +1501,16 @@ impl Session {
             hold: Hold::Off,
             hold_text: text("hold_text", "Be right back"),
             eye_calibration: 0,
+            portrait_rest: 0,
             badge_name: text("badge_name", ""),
             badge_title: text("badge_title", ""),
+            badge_company: text("badge_company", ""),
+            badge_intro: values.get("badge_when") == Some(&"intro"),
+            badge_seconds: values
+                .get("badge_seconds")
+                .and_then(|value| value.parse::<u32>().ok())
+                .map_or(BADGE_SECONDS, |seconds| seconds.clamp(5, 60)),
+            badge_cue: 0,
             badge_design: BadgeDesign::from_values(values),
             logo_path: text("logo_path", ""),
         }
@@ -1486,6 +1593,8 @@ pub struct EffectsController {
     pub backdrops: BackdropLibrary,
     /// Chooser for the photo whose face is swapped in.
     pub swap_picker: crate::picker::FilePicker,
+    /// Chooser for the photo that is animated.
+    pub portrait_picker: crate::picker::FilePicker,
     pub fonts: crate::fonts::FontList,
     pub profiles: ProfileStore,
     process: Option<Child>,
@@ -1540,6 +1649,7 @@ impl EffectsController {
                 config_path.with_file_name("backgrounds"),
             ),
             swap_picker: crate::picker::FilePicker::default(),
+            portrait_picker: crate::picker::FilePicker::default(),
             fonts: crate::fonts::FontList::default(),
             profiles: ProfileStore::load(config_path.with_file_name("profiles"), seed_profiles),
             process: None,
@@ -1571,8 +1681,18 @@ impl EffectsController {
         put("hold", &session.hold.key());
         put("hold_text", &one_line(&session.hold_text));
         put("eye_contact_calibrate", &session.eye_calibration);
+        put("portrait_rest", &session.portrait_rest);
         put("badge_name", &one_line(&session.badge_name));
         put("badge_title", &one_line(&session.badge_title));
+        put("badge_company", &one_line(&session.badge_company));
+        let when = if session.badge_intro {
+            "intro"
+        } else {
+            "always"
+        };
+        put("badge_when", &when);
+        put("badge_seconds", &session.badge_seconds);
+        put("badge_cue", &session.badge_cue);
         out.push_str(&session.badge_design.to_config());
         let mut put = |key: &str, value: &dyn std::fmt::Display| {
             out.push_str(&format!("{key}={value}\n"));
@@ -1705,6 +1825,26 @@ impl EffectsController {
                 let _ = self.start(input, preview);
             }
         }
+    }
+
+    /// Note how many programs watch the virtual camera. The first one to open
+    /// it marks the start of a call, which is when the name badge introduces you.
+    pub fn set_viewers(&mut self, viewers: usize) {
+        let started = self.viewers == 0 && viewers > 0;
+        self.viewers = viewers;
+        if started && self.settings.badge && self.session.badge_intro {
+            self.session.badge_cue += 1;
+            if let Err(error) = self.save() {
+                self.fail(format!("Could not save effects: {error}"));
+            }
+        }
+    }
+
+    /// Show the name badge for a while now, switching it on if need be.
+    pub fn introduce(&mut self, input: Option<&Path>, preview: &mut Preview) {
+        self.settings.badge = true;
+        self.session.badge_cue += 1;
+        self.settings_changed(input, preview);
     }
 
     /// Tell the controller whether the app window is open. With it closed the
@@ -1967,10 +2107,18 @@ mod tests {
             lip_strength: 0.875,
             blush: 0.25,
             teeth: 0.5,
+            snow: true,
+            snow_amount: 0.75,
+            snow_wind: -0.5,
+            snow_react: true,
+            snow_behind: true,
             distortion: 4,
             distortion_strength: 0.25,
             face_swap: true,
             face_swap_source: "/home/me/faces/someone else.jpg".into(),
+            portrait: true,
+            portrait_source: "/home/me/faces/a painting.png".into(),
+            portrait_body: true,
             paint: 3,
             paint_strength: 0.5,
             anonymise: 2,
@@ -2170,8 +2318,51 @@ mod tests {
         // Session options survive a reload; transient ones do not.
         let values = parse_lines(&config);
         let restored = Session::from_values(&values);
+        assert!(!restored.badge_intro && restored.badge_seconds == BADGE_SECONDS);
         assert!(restored.mirror && restored.keystone.is_none() && restored.hold == Hold::Off);
         assert_eq!(restored.logo_path, "/logos/acme.png");
+    }
+
+    #[test]
+    fn a_call_starting_cues_the_badge_only_when_asked_to() {
+        let mut effects = EffectsController::for_tests();
+        std::fs::create_dir_all(effects.config_path.parent().unwrap()).unwrap();
+        effects.settings.badge = true;
+        effects.session.badge_company = "Analytical\nEngines".into();
+        effects.set_viewers(1);
+        assert_eq!(effects.session.badge_cue, 0, "the badge is always on");
+        effects.set_viewers(0);
+        effects.session.badge_intro = true;
+        effects.session.badge_seconds = 20;
+        effects.set_viewers(1);
+        effects.set_viewers(2);
+        assert_eq!(effects.session.badge_cue, 1, "only the first viewer counts");
+        effects.set_viewers(0);
+        effects.set_viewers(1);
+        let config = effects.worker_config();
+        assert!(config.contains("badge_when=intro\nbadge_seconds=20\nbadge_cue=2\n"));
+        let restored = Session::from_values(&parse_lines(&config));
+        assert!(restored.badge_intro && restored.badge_seconds == 20);
+        assert_eq!(restored.badge_company, "Analytical Engines");
+        effects.settings.badge = false;
+        effects.set_viewers(0);
+        effects.set_viewers(1);
+        assert_eq!(effects.session.badge_cue, 2, "the badge is off");
+    }
+
+    #[test]
+    fn snow_is_a_sticker_tab_effect_that_needs_no_face() {
+        let mut settings = EffectSettings {
+            snow: true,
+            snow_amount: 1.0,
+            snow_react: true,
+            snow_behind: true,
+            ..EffectSettings::default()
+        };
+        assert_eq!(settings.count(Group::Stickers), 1);
+        assert!(!settings.needs_face());
+        settings.reset(Group::Stickers);
+        assert_eq!(settings, EffectSettings::default());
     }
 
     #[test]
@@ -2241,5 +2432,19 @@ mod tests {
             None
         );
         assert!(WorkerStatus::parse("garbage").is_none());
+    }
+
+    #[test]
+    fn worker_status_parses_model_states() {
+        let status = WorkerStatus::parse(
+            "fps=30\nface=yes\nswap=loading\nportrait=ready\nportrait_fps=12.5\n",
+        )
+        .unwrap();
+        assert_eq!(status.swap, ModelState::Loading);
+        assert_eq!(status.portrait, ModelState::Ready);
+        assert!((status.portrait_fps - 12.5).abs() < 0.01);
+        // A worker that does not report them yet counts as off.
+        let old = WorkerStatus::parse("fps=30\nface=yes\n").unwrap();
+        assert_eq!((old.swap, old.portrait), (ModelState::Off, ModelState::Off));
     }
 }

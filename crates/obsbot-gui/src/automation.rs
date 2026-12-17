@@ -1,5 +1,6 @@
 //! Watches the session for the things auto-privacy reacts to: a locked
-//! screen, and other programs watching the virtual camera.
+//! screen, and other programs watching the virtual camera or using the
+//! camera itself.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -22,6 +23,17 @@ pub struct Session {
     pub locked: bool,
     /// Other programs that have the virtual camera open.
     pub viewers: usize,
+    /// Other programs that have the camera itself open, such as a browser
+    /// that was pointed at it directly.
+    pub camera_users: usize,
+}
+
+/// The parent of process `pid`, from the fourth field of its `stat` line.
+fn parent_of(pid: u32) -> Option<u32> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The name, in brackets, may itself hold spaces and brackets.
+    let rest = &stat[stat.rfind(')')? + 1..];
+    rest.split_whitespace().nth(1)?.parse().ok()
 }
 
 fn process_names() -> Vec<(u32, String)> {
@@ -52,6 +64,7 @@ pub fn viewers_of(device: &Path, processes: &[(u32, String)]) -> usize {
     processes
         .iter()
         .filter(|(pid, name)| *pid != own && !name.starts_with("gst-launch"))
+        .filter(|(pid, _)| parent_of(*pid) != Some(own))
         .filter(|(pid, _)| {
             fs::read_dir(format!("/proc/{pid}/fd")).is_ok_and(|fds| {
                 fds.flatten()
@@ -64,6 +77,7 @@ pub fn viewers_of(device: &Path, processes: &[(u32, String)]) -> usize {
 pub struct Monitor {
     state: Arc<Mutex<Session>>,
     device: Arc<Mutex<Option<PathBuf>>>,
+    camera: Arc<Mutex<Option<PathBuf>>>,
 }
 
 impl Monitor {
@@ -71,7 +85,9 @@ impl Monitor {
     pub fn start() -> Self {
         let state = Arc::new(Mutex::new(Session::default()));
         let device: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
-        let (shared_state, shared_device) = (state.clone(), device.clone());
+        let camera: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
+        let (shared_state, shared_device, shared_camera) =
+            (state.clone(), device.clone(), camera.clone());
         let _ = std::thread::Builder::new()
             .name("session-monitor".into())
             .spawn(move || loop {
@@ -82,16 +98,35 @@ impl Monitor {
                         .any(|(_, name)| LOCKERS.contains(&name.as_str()));
                 let watched = shared_device.lock().ok().and_then(|device| device.clone());
                 let viewers = watched.map_or(0, |device| viewers_of(&device, &processes));
+                let watched = shared_camera.lock().ok().and_then(|camera| camera.clone());
+                let camera_users = watched.map_or(0, |camera| viewers_of(&camera, &processes));
                 if let Ok(mut state) = shared_state.lock() {
-                    *state = Session { locked, viewers };
+                    *state = Session {
+                        locked,
+                        viewers,
+                        camera_users,
+                    };
                 }
                 std::thread::sleep(Duration::from_secs(2));
             });
-        Self { state, device }
+        Self {
+            state,
+            device,
+            camera,
+        }
     }
 
     pub fn session(&self) -> Session {
         self.state.lock().map(|state| *state).unwrap_or_default()
+    }
+
+    /// Which camera to count other users on, if one is connected.
+    pub fn watch_camera(&self, camera: Option<PathBuf>) {
+        if let Ok(mut current) = self.camera.lock() {
+            if *current != camera {
+                *current = camera;
+            }
+        }
     }
 
     /// Which device to count viewers on (the virtual camera), if any.
@@ -121,8 +156,8 @@ impl AutoSleep {
     /// Seconds with nobody watching before the camera is put to sleep.
     pub const GRACE: f32 = 20.0;
 
-    /// One step. `in_use` means this window or another app is showing the
-    /// picture; `sleeping` is what the camera reports.
+    /// One step. `in_use` means another app has the picture open or this
+    /// window was used a moment ago; `sleeping` is what the camera reports.
     pub fn step(
         &mut self,
         dt: f32,
@@ -153,6 +188,15 @@ impl AutoSleep {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parent_of_reads_the_parent_process() {
+        let child = Command::new("sleep").arg("5").spawn();
+        let Ok(mut child) = child else { return };
+        assert_eq!(parent_of(child.id()), Some(std::process::id()));
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 
     #[test]
     fn locking_sleeps_the_camera_and_unlocking_wakes_it() {
@@ -207,9 +251,11 @@ mod tests {
         // Our own handle must not count.
         let _own = fs::File::open(&file).unwrap();
         assert_eq!(viewers_of(&file, &process_names()), 0);
+        // Our own children (the effects worker) do not count either, so the
+        // viewer is the `sleep` this shell starts, which inherits the handle.
         let mut child = Command::new("sh")
             .arg("-c")
-            .arg("exec 3<\"$0\"; sleep 30")
+            .arg("exec 3<\"$0\"; sleep 4; true")
             .arg(&file)
             .spawn()
             .unwrap();

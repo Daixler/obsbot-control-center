@@ -72,11 +72,11 @@ elsewhere, select **OBSBOT Virtual Camera** in the receiving application.
 | **Looks** | Eleven colour grades (Golden, Arctic, Pop, Vintage, Cinema, Sunset, Dream, Neon, Mono, Noir, Sepia) with an intensity slider; eight bundled LUTs and your own imported `.cube` LUTs; plus film grain, vignette and glow |
 | **Lights** | **Auto-correct** for dim rooms and colour casts, and virtual studio lighting: a key light you aim by dragging a lamp around your head (brightness and warmth), fill light, a coloured rim light and background dimming; presets for Studio, Soft, Dramatic, Spotlight, Golden, Neon and Night |
 | **Beauty** | Skin smoothing and warmth, blush, face, nose and chin slimming, bigger and brighter eyes, eye contact (turns your eyes to the camera while you look at the screen), eye colour, lip colour, teeth whitening; *Natural* and *Glam* presets |
-| **Stickers** | Shades, heart glasses, puppy, kitty, bunny, moustache, crown, party hat, top hat, halo, horns and a red nose — combine freely, they follow your head |
-| **Funny** | Big head, tiny face, bug eyes, alien, big mouth, big nose, chipmunk cheeks and swirl; *Face swap* wears the face from a photo (optional GPU runtime, see [Installing](#installing)) |
+| **Stickers** | Shades, heart glasses, puppy, kitty, bunny, moustache, crown, party hat, top hat, halo, horns, Santa hat, reindeer antlers and a red nose — combine freely, they follow your head; plus **falling snow** with adjustable amount and wind, behind and in front of you or only behind you, which can swirl away when you move |
+| **Funny** | Big head, tiny face, bug eyes, alien, big mouth, big nose, chipmunk cheeks and swirl; *Face swap* wears the face from a photo and *Animated photo* shows a photo or painting that moves like you (both need an optional GPU runtime, see [Installing](#installing)) |
 | **Magic** | Effects set off by your expression: smile for hearts, open your mouth for a rainbow, raise your eyebrows for jiggling question marks, blow a kiss for flying hearts, look concerned for a thundercloud with rain and lightning (with a sensitivity slider), clap for rising clapping hands, raise your index finger for a light bulb and an explosion of stars, shake your fist for fireworks |
 | **Paint** | Face paint that keeps your natural shading: hero mask, anon mask, clown, skull, zombie, gold and freckles; plus an anonymiser that pixelates, blurs or blacks out your eyes or whole face |
-| **Scene** | Background blur or a picture from a thumbnail library (six bundled, add your own); **auto-framing** that keeps you centred; how many people to follow (1–4); mirror and flip; a **name badge** with name and title, whose design you control (five styles, title below or on one line, six positions, size, edge distance, colour, panel opacity, any installed font, bold and capitals); a corner **logo** |
+| **Scene** | Background blur or a picture from a thumbnail library (six bundled, add your own); **auto-framing** that keeps you centred; how many people to follow (1–4); mirror and flip; a **name badge** with name, title and company, shown always or for 5–60 seconds when a call starts, whose design you control (five styles, title below or on one line, six positions, size, edge distance, colour, panel opacity, any installed font, bold and capitals); a corner **logo** |
 
 Everything that is switched on appears as a removable chip above the preview,
 each tab has its own **Reset**, and clicking a slider's value restores its
@@ -108,8 +108,9 @@ ships no third-party image assets.
 How the pipeline works, the settings file format and how to add an effect
 are described in [`docs/effects.md`](docs/effects.md).
 
-Use 720p/30 for the best quality/performance balance. Resolution or frame-rate
-changes restart the stream; other effects update live. Effects run on the CPU:
+The output is 720p/30 by default; choose 1080p for a sharper picture (30 fps
+with background blur, lights and skin smoothing together on a Ryzen 7 5800X).
+Resolution or frame-rate changes restart the stream; other effects update live. Effects run on the CPU:
 the virtual camera card shows the achieved frame rate and suggests a smaller
 output size if many effects are stacked. The virtual camera
 needs the `v4l2loopback` kernel module from your distribution; `--persist`
@@ -138,14 +139,33 @@ The on-air status and the step-away buttons move into the column. With the
 preview hidden the app stops drawing pictures for itself, so effects keep
 running only when the virtual camera is set up.
 
+On Omarchy, Super+O can pop the controls out as a narrow band along the right
+edge of the screen, as high as the screen. Put this in
+`~/.config/hypr/bindings.lua`; every other window pops out as before:
+
+```lua
+o.rebind("SUPER + O", "Pop window out (float & pin)", "obsbot-pop-window")
+```
+
 **Stepping away.** *Be right back* and *Freeze*, above the preview, replace
 your picture with an away card or the last frame. Nothing live is sent while
 either is on. The message is set under **App → Away message**.
+*Enter privacy mode*, in the connection card at the top of every panel, puts
+the camera itself to sleep; the same button wakes it.
+
+**Introducing yourself.** Set the name badge (**Scene** tab) to *When a call
+starts* and it slides in as soon as an app opens the virtual camera, then
+leaves again. A meeting lobby already opens the camera, so if you wait there
+use *Show it now* or `obsbotctl app badge` once you have joined.
+
+**Snow in calls.** Moving flakes all over the picture are hard work for video
+compression. If your picture looks soft to others while it snows, lower the
+amount.
 
 **Always ready.** In the **App** panel:
 
 - *Start with* a chosen profile, so yesterday's effects never follow you into
-  a call, and optionally switch effects on at start.
+  a call, and optionally start the virtual camera with the app.
 - *Keep running when the window is closed* (on by default) leaves the app in
   the tray; a click on the tray icon brings the window back. The tray menu
   switches profiles and toggles effects, *Be right back*, *Freeze* and privacy
@@ -168,15 +188,19 @@ obsbotctl app privacy toggle      # camera sleep
 obsbotctl app effects toggle
 obsbotctl app profile Meeting     # or: profile next / profile previous
 obsbotctl app position Whiteboard
+obsbotctl app badge               # show the name badge now
 obsbotctl app show                # or: hide, quit, status
 ```
 
 For Hyprland: `bind = SUPER, F9, exec, obsbotctl app brb`.
 
 **Automatic privacy** (App panel, both off by default): sleep the camera while
-the screen is locked, and sleep it when nothing is watching — that is, when
-this window is closed and no other program has the virtual camera open. The
-camera wakes by itself afterwards, unless you put it to sleep yourself.
+the screen is locked, and sleep it when nothing is using it. The camera stays
+awake while another program has the virtual camera or the camera itself open,
+and for a few minutes (three by default, adjustable) after you last clicked or
+typed in this window; with the window closed it sleeps after 20 seconds. It
+wakes by itself when it is needed again or you use the window, unless you put
+it to sleep yourself.
 
 **Camera settings that stick.** Zoom, field of view, tracking mode, exposure,
 white balance and the other Image settings are saved as you change them and
@@ -218,6 +242,24 @@ The models come from the InsightFace project and are licensed for
 non-commercial research use only; the flag confirms you have read that. Only
 swap in faces you have the right to use. On a Radeon RX 6700 XT the swap adds
 about 30 ms per frame. Without a supported graphics card it does not run.
+
+**Animated photo** uses the same runtime plus the LivePortrait model (MIT
+licensed, about 500 MB):
+
+```sh
+bash scripts/setup-animated-photo.sh   # --remove deletes it
+```
+
+Pick a photo or painting with one clearly visible face; it replaces the camera
+picture and takes over your head turns and expressions. The pose you hold when
+it starts counts as the resting pose; *Reset pose* takes a new one. With *Move
+the upper body too*, the person in the photo also follows you when you lean,
+sway or move closer; they move as one piece, so arms do not move on their own.
+The model
+redraws the face about 13 times a second on a Radeon RX 6700 XT, while the
+rest of the picture keeps its frame rate. It is written to run on NVIDIA cards
+as well, where it should be faster, but has only been tested on AMD. Only
+animate photos of people who agreed to it.
 
 ## CLI usage
 

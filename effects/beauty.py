@@ -59,7 +59,7 @@ def skin(frame: np.ndarray, face: Face, smoothing: float, tone: float) -> None:
     keep = [grow(pts[RIGHT_EYE], 1.35), grow(pts[LEFT_EYE], 1.35), pts[LIPS_OUTER],
             pts[RIGHT_BROW], pts[LEFT_BROW]]
     mask = region_mask(roi.shape[:2], (x0, y0), [pts[FACE_OVAL]], keep, feather)[..., None]
-    result = roi.astype(np.float32)
+    result = roi
     if smoothing > 0.01:
         # Filter a reduced copy: skin texture is low-frequency, and this keeps
         # the cost flat regardless of output resolution.
@@ -69,17 +69,21 @@ def skin(frame: np.ndarray, face: Face, smoothing: float, tone: float) -> None:
         if smoothing > 0.5:
             small = cv2.bilateralFilter(small, 7, 20.0 + 30.0 * smoothing, 4.0)
         filtered = cv2.resize(small, (roi.shape[1], roi.shape[0]), interpolation=cv2.INTER_LINEAR)
-        detail = result - cv2.GaussianBlur(roi, (0, 0), 1.4).astype(np.float32)
-        softened = filtered.astype(np.float32) + detail * (0.35 - 0.25 * smoothing)
-        amount = mask * (0.25 + 0.65 * smoothing)
-        result = result * (1.0 - amount) + softened * amount
+        # Put back a share of the fine detail (pores, stubble) the filter took.
+        # Kept in 8-bit arithmetic, which is several times faster than floats:
+        # the detail is stored around 128, then added to the filtered picture.
+        keep_detail = 0.35 - 0.25 * smoothing
+        detail = cv2.addWeighted(roi, keep_detail, cv2.GaussianBlur(roi, (0, 0), 1.4), -keep_detail, 128.0)
+        softened = cv2.addWeighted(filtered, 1.0, detail, 1.0, -128.0)
+        amount = mask[..., 0] * (0.25 + 0.65 * smoothing)
+        result = cv2.blendLinear(softened, roi, amount, 1.0 - amount)
     if abs(tone) > 0.01:
-        lab = cv2.cvtColor(np.clip(result, 0, 255).astype(np.uint8), cv2.COLOR_BGR2LAB).astype(np.float32)
+        lab = cv2.cvtColor(result, cv2.COLOR_BGR2LAB).astype(np.float32)
         lab[..., 0] += tone * 7.0 * mask[..., 0]
         lab[..., 1] += tone * 5.0 * mask[..., 0]
         lab[..., 2] += tone * 7.0 * mask[..., 0]
-        result = cv2.cvtColor(np.clip(lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR).astype(np.float32)
-    roi[:] = np.clip(result, 0, 255).astype(np.uint8)
+        result = cv2.cvtColor(np.clip(lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
+    roi[:] = result
 
 
 def recolor_eyes(frame: np.ndarray, face: Face, color_name: str) -> None:

@@ -137,8 +137,13 @@ def blit(frame: np.ndarray, sprite: Sprite, center, width_px: float, angle: floa
     warped = cv2.warpAffine(image, matrix, (x1 - x0, y1 - y0), flags=cv2.INTER_LINEAR,
                             borderMode=cv2.BORDER_CONSTANT, borderValue=0)
     roi = frame[y0:y1, x0:x1]
-    cover = 1.0 - warped[..., 3:4] * opacity
-    roi[:] = np.clip(roi * cover + warped[..., :3] * opacity, 0, 255).astype(np.uint8)
+    # In OpenCV rather than NumPy: it neither blocks the other threads nor
+    # takes long for a hat that fills a third of the picture.
+    blue, green, red, alpha = cv2.split(warped)
+    colors = cv2.merge([blue, green, red])
+    cover = cv2.cvtColor(cv2.convertScaleAbs(alpha, alpha=-255.0 * opacity, beta=255.0), cv2.COLOR_GRAY2BGR)
+    below = cv2.multiply(roi, cover, scale=1.0 / 255.0)
+    cv2.add(below, cv2.convertScaleAbs(colors, alpha=opacity), dst=roi)
 
 
 def smooth(points, samples: int = 10, closed: bool = True) -> np.ndarray:
@@ -399,6 +404,98 @@ def horns() -> Sprite:
     shine = [(52, 60), (58, 110), (80, 160)]
     for points in (shine, mirror_x(shine, 400)):
         art.stroke(smooth(points, closed=False), 6, (170, 170, 255), opacity=0.55, soften=2.0)
+    return art.finish()
+
+
+def _fur(art: Art, blobs, seed: int) -> None:
+    """Fluffy white trim along `blobs` of (x, y, radius)."""
+    rng = np.random.default_rng(seed)
+    for x, y, radius in blobs:
+        art.ellipse(x, y + radius * 0.2, radius * 1.04, radius, (214, 204, 200), soften=1.5)
+    for x, y, radius in blobs:
+        for angle in rng.uniform(0.0, 2.0 * np.pi, 9):
+            out = radius * rng.uniform(0.45, 0.78)
+            art.ellipse(x + np.cos(angle) * out, y + np.sin(angle) * out, radius * 0.4, radius * 0.36,
+                        (255, 253, 252), (226, 218, 214), soften=0.8)
+    for x, y, radius in blobs:
+        art.ellipse(x, y - radius * 0.25, radius * 0.6, radius * 0.45, WHITE, opacity=0.85, soften=3.0)
+
+
+@cache
+def santa_hat() -> Sprite:
+    """Red hat whose tip has flopped over to the image-right side."""
+    art = Art(460, 360)
+    body = smooth([(62, 296), (84, 206), (132, 112), (206, 52), (292, 44), (362, 84), (406, 158), (416, 214),
+                   (388, 218), (358, 170), (326, 150), (332, 206), (346, 296), (204, 318)], 10)
+    cloth = art.poly_mask(body)
+    art.paint(cloth, (62, 48, 226), (34, 20, 158))
+
+    def inside(mask, color, **options) -> None:
+        soft = cv2.GaussianBlur(mask, (0, 0), options.pop("blur") * art.ss)
+        art.paint(cv2.min(soft, cloth), color, **options)
+
+    # Light from the upper left, folds where the tip bends over.
+    inside(art.stroke_mask(smooth([(104, 250), (126, 172), (172, 106), (232, 76)], closed=False), 30),
+           (130, 120, 255), opacity=0.55, blur=10.0)
+    inside(art.stroke_mask(smooth([(330, 290), (320, 220), (312, 150), (270, 104)], closed=False), 34),
+           (20, 8, 84), opacity=0.6, blur=10.0)
+    inside(art.stroke_mask(smooth([(306, 132), (344, 138), (376, 172), (398, 220)], closed=False), 14),
+           (20, 8, 84), opacity=0.55, blur=5.0)
+    inside(art.stroke_mask(smooth([(248, 62), (310, 70), (362, 110), (392, 160)], closed=False), 12),
+           (140, 130, 255), opacity=0.5, blur=5.0)
+    inside(art.stroke_mask(smooth([(206, 250), (214, 190), (246, 138)], closed=False), 8),
+           (20, 8, 84), opacity=0.35, blur=4.0)
+    inside(art.stroke_mask([(60, 292), (204, 312), (350, 292)], 30), (14, 6, 60), opacity=0.5, blur=7.0)
+    # The fur band follows the curve of the head.
+    band = [(48 + step * 33.0, 300 + 20.0 * np.sin(np.pi * step / 9.4), 33) for step in range(10)]
+    _fur(art, band, 3)
+    _fur(art, [(404, 236, 36)], 5)
+    return art.finish()
+
+
+@cache
+def antlers() -> Sprite:
+    """A pair of reindeer antlers with two small ears."""
+    art = Art(560, 330)
+    light, dark, edge = (96, 142, 186), (44, 76, 116), (24, 42, 70)
+
+    def tapered(points, start: float, end: float, grow: float = 0.0) -> np.ndarray:
+        curve = smooth(points, 14, closed=False)
+        mask = art.blank()
+        for index, (x, y) in enumerate(curve):
+            t = index / (len(curve) - 1)
+            radius = start + (end - start) * t ** 0.8 + grow
+            cv2.circle(mask, (int(round(x * art.ss)), int(round(y * art.ss))),
+                       max(1, int(round(radius * art.ss))), 255, -1, cv2.LINE_AA)
+        return mask
+
+    beam = [(222, 322), (196, 262), (146, 214), (92, 170), (70, 106), (88, 40)]
+    tines = [([(204, 276), (216, 226), (208, 176)], 12, 4), ([(150, 216), (162, 160), (150, 106)], 13, 4),
+             ([(96, 174), (54, 160), (24, 124)], 12, 4), ([(72, 112), (108, 92), (128, 58)], 10, 3.5)]
+    for side in (False, True):
+        def place(points):
+            return mirror_x(points, 560) if side else np.asarray(points, np.float32)
+
+        ear = place(smooth([(176, 300), (130, 264), (78, 258), (44, 276), (74, 304), (124, 318)], 8))
+        art.poly(ear, (70, 106, 150), (46, 74, 112))
+        inner = place(smooth([(156, 298), (120, 278), (84, 272), (64, 280), (90, 298), (126, 306)], 8))
+        art.poly(inner, (170, 176, 232), (136, 146, 208), opacity=0.85)
+
+        parts = [(place(beam), 17, 5)] + [(place(points), start, end) for points, start, end in tines]
+        outline, fill = art.blank(), art.blank()
+        for points, start, end in parts:
+            outline = cv2.max(outline, tapered(points, start, end, 2.5))
+            fill = cv2.max(fill, tapered(points, start, end))
+        art.paint(outline, edge)
+        art.paint(fill, light, dark)
+        # Round them off: lit from the upper left, shaded on the other side.
+        shift = np.float32([[1, 0, 6 * art.ss], [0, 1, 5 * art.ss]])
+        moved = cv2.warpAffine(fill, shift, (fill.shape[1], fill.shape[0]))
+        rim = cv2.GaussianBlur(cv2.subtract(fill, moved), (0, 0), 1.6 * art.ss)
+        art.paint(cv2.min(rim, fill), (176, 214, 244), opacity=0.75)
+        back = cv2.warpAffine(fill, -shift + np.float32([[2, 0, 0], [0, 2, 0]]), (fill.shape[1], fill.shape[0]))
+        shade = cv2.GaussianBlur(cv2.subtract(fill, back), (0, 0), 1.8 * art.ss)
+        art.paint(cv2.min(shade, fill), (18, 32, 56), opacity=0.6)
     return art.finish()
 
 

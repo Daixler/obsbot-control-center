@@ -10,7 +10,7 @@ import art
 from landmarks import Face
 
 STICKERS = ("sunglasses", "heart_glasses", "dog", "cat", "bunny", "moustache",
-            "crown", "party_hat", "top_hat", "halo", "horns", "clown_nose")
+            "crown", "party_hat", "top_hat", "halo", "horns", "santa_hat", "antlers", "clown_nose")
 
 
 def _place(frame, face: Face, sprite, anchor, width: float, pivot=(0.5, 0.5),
@@ -56,6 +56,10 @@ def draw(frame: np.ndarray, face: Face, name: str, time_s: float) -> None:
         _place(frame, face, art.halo(), brow_top, 0.82, pivot=(0.5, 0.5), down=-0.42 + bob)
     elif name == "horns":
         _place(frame, face, art.horns(), brow_top, 0.82, pivot=(0.5, 0.95), down=-0.02)
+    elif name == "santa_hat":
+        _place(frame, face, art.santa_hat(), brow_top, 1.28, pivot=(0.43, 0.88), down=-0.05)
+    elif name == "antlers":
+        _place(frame, face, art.antlers(), brow_top, 1.55, pivot=(0.5, 0.97), down=-0.12)
     elif name == "clown_nose":
         _place(frame, face, art.clown_nose(), pts[4], 0.23, pivot=(0.5, 0.5))
 

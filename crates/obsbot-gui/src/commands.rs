@@ -36,12 +36,14 @@ pub enum Command {
     /// Camera sleep ("privacy mode").
     Privacy(Switch),
     Position(String),
+    /// Show the name badge now.
+    Badge,
 }
 
 pub const HELP: &str =
     "show | hide | quit | status | profile <name> | profile next | profile previous | \
 effects on|off|toggle | brb [on|off|toggle] [text] | freeze [on|off|toggle] | \
-privacy on|off|toggle | position <name>";
+privacy on|off|toggle | position <name> | badge";
 
 fn switch(word: Option<&str>) -> Result<Switch, String> {
     match word {
@@ -97,6 +99,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
             }
         }
         "position" => named("position").map(Command::Position),
+        "badge" => Ok(Command::Badge),
         "" => Err(format!("no command. Try: {HELP}")),
         other => Err(format!("unknown command '{other}'. Try: {HELP}")),
     }
@@ -110,6 +113,7 @@ mod tests {
     fn commands_parse_with_and_without_arguments() {
         assert_eq!(parse("show"), Ok(Command::Show));
         assert_eq!(parse("hide"), Ok(Command::Hide));
+        assert_eq!(parse("badge"), Ok(Command::Badge));
         assert_eq!(
             parse(" profile  Late night "),
             Ok(Command::Profile("Late night".into()))

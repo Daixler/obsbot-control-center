@@ -41,7 +41,7 @@ if [ "$uninstall" = 1 ]; then
   "$prefix/bin/obsbotctl" app quit >/dev/null 2>&1 || true
   bash "$repo_dir/scripts/setup-virtual-camera.sh" --remove ||
     echo "Could not remove the virtual camera; run scripts/setup-virtual-camera.sh --remove later." >&2
-  rm -f "$prefix/bin/obsbot-control-center" "$prefix/bin/obsbotctl" "$desktop_file" "$icon_file"
+  rm -f "$prefix/bin/obsbot-control-center" "$prefix/bin/obsbotctl" "$prefix/bin/obsbot-pop-window" "$desktop_file" "$icon_file"
   rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/obsbot-control-center.desktop"
   rm -rf "$share_dir" "$runtime_dir/venv" "$runtime_dir/models" "$runtime_dir/neural"
   echo "Removed. Your settings in ${XDG_CONFIG_HOME:-$HOME/.config}/obsbot-control-center were kept."
@@ -54,6 +54,9 @@ echo "Building…"
 echo "Installing programs to $prefix/bin"
 install -Dm755 "$repo_dir/target/release/obsbot-control-center" "$prefix/bin/obsbot-control-center"
 install -Dm755 "$repo_dir/target/release/obsbotctl" "$prefix/bin/obsbotctl"
+if command -v omarchy-hyprland-window-pop >/dev/null; then
+  install -Dm755 "$repo_dir/scripts/hyprland-pop-window.sh" "$prefix/bin/obsbot-pop-window"
+fi
 
 echo "Installing effects to $share_dir"
 rm -rf "$share_dir/effects"
