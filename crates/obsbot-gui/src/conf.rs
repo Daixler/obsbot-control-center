@@ -19,22 +19,62 @@ fn base(var: &str, home_fallback: &str) -> PathBuf {
         .unwrap_or_else(std::env::temp_dir)
 }
 
-/// `$XDG_CONFIG_HOME/obsbot-control-center` (`%APPDATA%` on Windows):
-/// settings, profiles, user files.
+/// The app's folder on Windows: `.obsbot-control-center` in the user's
+/// profile. Deliberately not under `AppData`: a Python installed from the
+/// Microsoft Store, which may well be the one running the effects worker, is
+/// shown a private copy of everything there and never sees what this app
+/// writes. A folder straight in the profile is the same for both.
+fn windows_dir() -> PathBuf {
+    base("USERPROFILE", "").join(format!(".{APP_DIR}"))
+}
+
+/// `$XDG_CONFIG_HOME/obsbot-control-center` (on Windows the folder described
+/// at [`windows_dir`]): settings, profiles, user files.
 pub fn config_dir() -> PathBuf {
     if cfg!(windows) {
-        return base("APPDATA", "AppData/Roaming").join(APP_DIR);
+        return windows_dir();
     }
     base("XDG_CONFIG_HOME", ".config").join(APP_DIR)
 }
 
-/// `$XDG_DATA_HOME/obsbot-control-center` (`%LOCALAPPDATA%` on Windows):
-/// the installed effects runtime.
+/// `$XDG_DATA_HOME/obsbot-control-center` (on Windows `runtime` in the
+/// folder described at [`windows_dir`]): the installed effects runtime.
 pub fn data_dir() -> PathBuf {
     if cfg!(windows) {
-        return base("LOCALAPPDATA", "AppData/Local").join(APP_DIR);
+        return windows_dir().join("runtime");
     }
     base("XDG_DATA_HOME", ".local/share").join(APP_DIR)
+}
+
+/// Earlier versions kept the settings under `%APPDATA%` on Windows. Bring
+/// them along once, so profiles and pictures are not lost by the move.
+pub fn adopt_old_windows_settings() {
+    if !cfg!(windows) {
+        return;
+    }
+    let (old, new) = (
+        base("APPDATA", "AppData/Roaming").join(APP_DIR),
+        config_dir(),
+    );
+    if old.is_dir() && !new.exists() {
+        if let Err(error) = copy_folder(&old, &new) {
+            eprintln!("could not bring the old settings along: {error}");
+        }
+    }
+}
+
+fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_folder(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
 }
 
 /// Show a folder in the desktop's file manager.

@@ -172,6 +172,10 @@ not running the camera shows a dark picture.
   that is set up for one user only.
 - The camera is a DirectShow device, like the OBS virtual camera: browsers,
   Zoom, Teams and most desktop apps list it, the Windows Camera app does not.
+- Settings, profiles and your own pictures and LUTs are kept in
+  `.obsbot-control-center` in your user folder, not under `AppData`: a
+  Python from the Microsoft Store is shown a private copy of `AppData` and
+  would never see what the control center writes there.
 - Python from the Microsoft Store has its own camera switch under
   **Settings → Privacy & security → Camera**; if it is off, the effects
   wait for the input camera forever.
@@ -188,7 +192,7 @@ not running the camera shows a dark picture.
 - `obsbotctl app …` works as on Linux, for shortcuts.
 - Without the control center, `scripts
 un-effects.ps1` runs the effects from
-  a settings file (`%APPDATA%\obsbot-control-center\effects.conf`, re-read
+  a settings file (`%USERPROFILE%\.obsbot-control-center\effects.conf`, re-read
   whenever it is saved; the keys are in [`docs/effects.md`](docs/effects.md)).
 
 ## Everyday use in the office

@@ -121,6 +121,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     let background = arguments.iter().any(|arg| arg == "--background");
+    conf::adopt_old_windows_settings();
     let (sender, receiver) = std::sync::mpsc::channel();
     let status = Arc::new(Mutex::new(ipc::Shared::default()));
     match ipc::serve(sender.clone(), status.clone()) {
@@ -1292,7 +1293,8 @@ impl Core {
                         );
                     });
                     // Privacy mode sits here so it is one click away on every panel.
-                    if connected {
+                    // It puts the camera to sleep, which needs camera control.
+                    if controllable {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let sleeping = self.state.sleeping;
                             let button = if sleeping {

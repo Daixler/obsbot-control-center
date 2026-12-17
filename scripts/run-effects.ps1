@@ -12,7 +12,9 @@ param(
     [int]$Width = 1280,
     [int]$Height = 720,
     [int]$Fps = 30,
-    [string]$Config = (Join-Path $env:APPDATA 'obsbot-control-center\effects.conf')
+    # Not under %APPDATA%: Python from the Microsoft Store is shown a private
+    # copy of that folder and would never see the file being edited.
+    [string]$Config = (Join-Path $env:USERPROFILE '.obsbot-control-center\effects.conf')
 )
 $ErrorActionPreference = 'Stop'
 
