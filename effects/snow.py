@@ -9,6 +9,8 @@ from functools import cache
 import cv2
 import numpy as np
 
+from air import Air
+
 # Per kind: how many at full amount, radius and fall speed (as shares of the
 # picture height, speed per second), opacity, share that falls in front.
 KINDS = {
@@ -115,13 +117,18 @@ class Snow:
         self.level = 0.0
         self.time = 0.0
         self.drift = 0.0
+        self.air = Air(width / height, MARGIN)
+        # How fast each flake is being blown about; large ones take longer.
+        self.blown = np.zeros((total, 2), np.float32)
+        self.lightness = (4.0 + 8.0 * np.exp(-self.radius / 0.008))[:, None].astype(np.float32)
 
     @property
     def busy(self) -> bool:
         return self.level > 0.002
 
-    def update(self, amount: float, wind: float, dt: float) -> None:
-        """Advance by `dt` seconds. `amount` is 0..1, `wind` -1 (left) .. 1 (right)."""
+    def update(self, amount: float, wind: float, dt: float, push: np.ndarray | None = None) -> None:
+        """Advance by `dt` seconds. `amount` is 0..1, `wind` -1 (left) .. 1 (right),
+        `push` how people move (see `air.Motion`), if that should stir the flakes."""
         step = dt / SETTLE
         self.level += max(-step, min(step, amount - self.level))
         self.time += dt
@@ -133,6 +140,13 @@ class Snow:
         sway = np.cos(self.phase + t * self.sway * 1.9) * 0.28
         self.x = (self.x + (self.drift + sway) * self.speed * dt) % self.span
         self.y += self.speed * (1.0 + 0.12 * np.sin(self.phase * 3.0 + t * self.sway)) * dt
+        self.air.update(push, dt)
+        if self.air.busy or self.blown.any():
+            self.blown += (self.air.at(self.x, self.y) - self.blown) * np.minimum(1.0, dt * self.lightness)
+            if not self.air.busy and float(np.abs(self.blown).max()) < 0.004:
+                self.blown[:] = 0.0
+            self.x = (self.x + self.blown[:, 0] * dt) % self.span
+            self.y = np.maximum(self.y + self.blown[:, 1] * dt, 0.0)
         landed = self.y > 1.0 + 2.0 * MARGIN
         if landed.any():
             self.y[landed] -= 1.0 + 2.0 * MARGIN

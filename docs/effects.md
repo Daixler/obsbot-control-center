@@ -95,6 +95,7 @@ Amounts are `0..1` unless noted. Names must match between
 | `lip_color`, `lip_strength` | `none`, `rose`, `red`, `coral`, `berry`, `plum`, `nude` |
 | `stickers` | comma-separated: `sunglasses`, `heart_glasses`, `dog`, `cat`, `bunny`, `moustache`, `crown`, `party_hat`, `top_hat`, `halo`, `horns`, `santa_hat`, `antlers`, `clown_nose` |
 | `snow`, `snow_amount`, `snow_wind` | flag; amount; `-1` (left) .. `1` (right) |
+| `snow_react` | flag; movements in front of the camera blow the flakes about |
 | `face_swap`, `face_swap_source` | flag; path of the photo whose face is swapped in |
 | `portrait`, `portrait_source` | flag; path of the photo that is shown moving like the person in view |
 | `portrait_body` | flag; the person in the photo also follows where the live person moves in the frame |
@@ -177,6 +178,7 @@ detection runs and nothing live leaves the worker. Otherwise:
 | `privacy.py` | The anonymiser, including holding the hidden area when tracking drops |
 | `art.py` | Procedurally drawn sprites (no image assets) and the sprite blitter |
 | `stickers.py` | Where each sprite sits relative to the head |
+| `air.py` | Measures how people move and simulates the air they stir, for the snow to follow |
 | `matte.py` | Cleans up the person outline: decides unsure areas, drops specks, follows edges in the picture |
 | `snow.py` | Falling snow: flakes in four depths, wind, and toning down a bright wall so that white flakes show |
 | `triggers.py` | Expression-triggered particles, rainbow and storm cloud; applause and idea effects |
@@ -208,6 +210,12 @@ GUI side (`crates/obsbot-gui/src/`):
   layers, so it costs about 6 ms at 1080p, toning down a bright wall
   included. Small flakes are placed between pixels; rounded to whole ones,
   the slow ones would visibly jerk.
+- **Snow that reacts to you follows simulated air, not the movement itself**
+  (`air.py`). `sense` measures movement between two camera frames (optical
+  flow at 160 × 90) inside the person mask and subtracts how the room moves,
+  so a turning camera stirs nothing. That pushes a coarse air flow which
+  whirls, spreads and dies down, and each flake follows it according to its
+  size. It costs about 3 ms, most of it outside the drawing thread.
 - **Expression triggers compare against a resting level**, not fixed
   thresholds (`Resting` in `triggers.py`), because scores such as "brows
   down" rest at very different values from face to face. The storm uses

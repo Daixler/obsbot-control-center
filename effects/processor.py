@@ -27,6 +27,7 @@ import beauty
 import masks
 import overlay
 import stickers
+from air import Motion
 from enhance import AutoEnhance
 from framing import AutoFrame, Keystone
 from landmarks import Face, LandmarkSmoother
@@ -77,6 +78,8 @@ class Settings:
     snow: bool = False
     snow_amount: float = 0.5
     snow_wind: float = 0.2
+    # Movements in front of the camera blow the flakes about.
+    snow_react: bool = False
     distortion: str = "none"
     distortion_strength: float = 0.6
     mask: str = "none"
@@ -144,7 +147,8 @@ _NAME_FIELDS = ("background", "background_path", "look", "eye_color", "lip_color
                 "badge_font", "badge_position", "badge_style", "badge_layout", "badge_accent",
                 "logo", "keystone", "hold", "hold_text", "eye_contact_calibrate", "face_swap_source",
                 "portrait_source", "portrait_rest")
-_FLAG_FIELDS = ("autoframe_on", "badge", "snow", "mirror", "flip", "badge_caps", "face_swap", "portrait", "portrait_body")
+_FLAG_FIELDS = ("autoframe_on", "badge", "snow", "snow_react", "mirror", "flip", "badge_caps",
+                "face_swap", "portrait", "portrait_body")
 _LIST_FIELDS = ("stickers", "triggers")
 
 
@@ -384,6 +388,8 @@ class Sensed:
         self.mask: np.ndarray | None = None
         # `None` unless hands were looked for and the tracker is available.
         self.hands: list[Hand] | None = None
+        # How people moved since the last frame, while something reacts to it.
+        self.motion: np.ndarray | None = None
 
 
 class Effects:
@@ -406,6 +412,7 @@ class Effects:
         self.lights = Lights(width, height)
         self.anonymiser = Anonymiser()
         self.snow = Snow(width, height)
+        self.motion = Motion()
         self.badge = overlay.BadgeTimer()
         self.enhance = AutoEnhance()
         self.keystone = Keystone(width, height)
@@ -505,6 +512,10 @@ class Effects:
                 sensed.mask = self.matte.refine(segment.confidence_masks[0].numpy_view(), frame)
         else:
             self.matte.reset()
+        if settings.snow and settings.snow_react:
+            sensed.motion = self.motion.measure(frame, sensed.mask, timestamp_ms)
+        else:
+            self.motion.reset()
         return frame, sensed
 
     def render(self, frame: np.ndarray, sensed: Sensed | None, settings: Settings, timestamp_ms: int) -> np.ndarray:
@@ -614,7 +625,7 @@ class Effects:
 
         # The far snow falls behind you and whatever you wear on your head.
         if settings.snow or self.snow.busy:
-            self.snow.update(settings.snow_amount if settings.snow else 0.0, settings.snow_wind, dt)
+            self.snow.update(settings.snow_amount if settings.snow else 0.0, settings.snow_wind, dt, sensed.motion)
             frame = self.snow.draw(frame, False, person)
 
         # 4. Anonymise late, so nothing drawn earlier can show through, then

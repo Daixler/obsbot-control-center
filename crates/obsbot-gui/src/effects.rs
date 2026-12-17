@@ -794,6 +794,8 @@ pub struct EffectSettings {
     pub snow_amount: f32,
     /// Where the snow drifts: -1 = left, 1 = right.
     pub snow_wind: f32,
+    /// Movements in front of the camera blow the flakes about.
+    pub snow_react: bool,
     pub distortion: usize,
     pub distortion_strength: f32,
     /// Redraw the face with the identity from `face_swap_source`.
@@ -868,6 +870,7 @@ impl Default for EffectSettings {
             snow: false,
             snow_amount: SNOW_AMOUNT,
             snow_wind: SNOW_WIND,
+            snow_react: false,
             distortion: 0,
             distortion_strength: 0.6,
             face_swap: false,
@@ -947,6 +950,7 @@ impl EffectSettings {
         put("snow", &self.snow);
         put("snow_amount", &self.snow_amount);
         put("snow_wind", &self.snow_wind);
+        put("snow_react", &self.snow_react);
         put("distortion", &DISTORTIONS[self.distortion].key);
         put("distortion_strength", &self.distortion_strength);
         put("face_swap", &self.face_swap);
@@ -1055,6 +1059,7 @@ impl EffectSettings {
             snow: flag(&values, "snow", false),
             snow_amount: unit("snow_amount", defaults.snow_amount),
             snow_wind: signed("snow_wind", defaults.snow_wind),
+            snow_react: flag(&values, "snow_react", false),
             distortion: index("distortion", &DISTORTIONS.each_ref().map(|c| c.key)),
             distortion_strength: unit("distortion_strength", defaults.distortion_strength),
             face_swap: flag(&values, "face_swap", false),
@@ -1339,6 +1344,7 @@ impl EffectSettings {
             Group::Stickers => {
                 self.snow_amount = defaults.snow_amount;
                 self.snow_wind = defaults.snow_wind;
+                self.snow_react = defaults.snow_react;
             }
             Group::Lights | Group::Beauty => {}
         }
@@ -2098,6 +2104,7 @@ mod tests {
             snow: true,
             snow_amount: 0.75,
             snow_wind: -0.5,
+            snow_react: true,
             distortion: 4,
             distortion_strength: 0.25,
             face_swap: true,
@@ -2341,6 +2348,7 @@ mod tests {
         let mut settings = EffectSettings {
             snow: true,
             snow_amount: 1.0,
+            snow_react: true,
             ..EffectSettings::default()
         };
         assert_eq!(settings.count(Group::Stickers), 1);
