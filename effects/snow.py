@@ -1,5 +1,5 @@
-"""Falling snow with depth: small flakes drift behind the person, larger ones
-pass in front, and a few close to the lens are out of focus."""
+"""Falling snow with depth: flakes and crystals drift behind the person, and a
+few close to the lens, far out of focus, pass in front."""
 
 from __future__ import annotations
 
@@ -12,12 +12,14 @@ import numpy as np
 from air import Air
 
 # Per kind: how many at full amount, radius and fall speed (as shares of the
-# picture height, speed per second), opacity, share that falls in front.
+# picture height, speed per second), opacity. Only the "near" ones fall in
+# front of the person, so they are few, faint and blurred: anything sharper
+# there draws the eye away from the face.
 KINDS = {
-    "far": (520, (0.0010, 0.0023), (0.050, 0.105), (0.45, 0.85), 0.0),
-    "mid": (230, (0.0024, 0.0066), (0.10, 0.20), (0.6, 0.95), 0.28),
-    "crystal": (26, (0.0095, 0.0200), (0.12, 0.21), (0.75, 1.0), 0.4),
-    "near": (18, (0.018, 0.050), (0.26, 0.44), (0.22, 0.46), 1.0),
+    "far": (520, (0.0010, 0.0023), (0.050, 0.105), (0.45, 0.85)),
+    "mid": (230, (0.0024, 0.0066), (0.10, 0.20), (0.6, 0.95)),
+    "crystal": (26, (0.0095, 0.0200), (0.12, 0.21), (0.75, 1.0)),
+    "near": (9, (0.035, 0.085), (0.26, 0.44), (0.16, 0.32)),
 }
 # Room above and beside the picture where flakes wait to drift in.
 MARGIN = 0.08
@@ -72,7 +74,8 @@ def _blob() -> np.ndarray:
     grid = (np.arange(size, dtype=np.float32) + 0.5) / size * 2.0 - 1.0
     radius = np.sqrt(grid[:, None] ** 2 + grid[None, :] ** 2)
     fade = np.clip(1.0 - radius, 0.0, 1.0)
-    return np.round(255.0 * fade * fade * (3.0 - 2.0 * fade)).astype(np.uint8)
+    # Steeper than a plain fade, so that it has no visible rim.
+    return np.round(255.0 * (fade * fade * (3.0 - 2.0 * fade)) ** 1.5).astype(np.uint8)
 
 
 @cache
@@ -91,22 +94,21 @@ class Snow:
         rng = np.random.default_rng(seed)
         self.span = width / height + 2.0 * MARGIN
         columns: dict[str, list[np.ndarray]] = {name: [] for name in
-                                               ("radius", "speed", "opacity", "front", "rank")}
+                                               ("radius", "speed", "opacity", "rank")}
         self.slices: dict[str, slice] = {}
         total = 0
-        for kind, (count, radius, speed, opacity, front) in KINDS.items():
+        for kind, (count, radius, speed, opacity) in KINDS.items():
             # Nearer flakes are both larger and faster.
             depth = rng.random(count)
             columns["radius"].append(radius[0] + (radius[1] - radius[0]) * depth)
             columns["speed"].append(speed[0] + (speed[1] - speed[0]) * depth)
             columns["opacity"].append(rng.uniform(*opacity, count))
-            columns["front"].append(rng.random(count) < front)
             # Order in which flakes join as the amount rises.
             columns["rank"].append(np.arange(count, dtype=np.float64) / count)
             self.slices[kind] = slice(total, total + count)
             total += count
-        self.radius, self.speed, self.opacity, self.front, self.rank = \
-            (np.concatenate(columns[name]) for name in ("radius", "speed", "opacity", "front", "rank"))
+        self.radius, self.speed, self.opacity, self.rank = \
+            (np.concatenate(columns[name]) for name in ("radius", "speed", "opacity", "rank"))
         self.share = np.concatenate([np.full(spec[0], 1.0 / spec[0]) for spec in KINDS.values()])
         self.x = rng.random(total) * self.span
         self.y = rng.random(total) * (1.0 + 2.0 * MARGIN)
@@ -153,30 +155,21 @@ class Snow:
             # A new place each time, so no pattern repeats.
             self.x[landed] = (self.x[landed] + self.phase[landed] * 1.7) % self.span
 
-    def draw(self, frame: np.ndarray, front: bool, person: np.ndarray | None = None,
-             only_behind: bool = False) -> np.ndarray:
+    def draw(self, frame: np.ndarray, front: bool, person: np.ndarray | None = None) -> np.ndarray:
         """Draw the flakes in front of the person, or those behind (`person` is
-        the 0..1 outline, at any size; without it nobody is spared). With
-        `only_behind` the front ones fall behind too, except those close to the
-        lens, which are left out: out of focus behind somebody looks wrong.
+        the 0..1 outline, at any size; without it nobody is spared).
 
         Only pixels under a flake are touched, so the cost hardly depends on
         the picture size; toning down a bright wall is the exception."""
-        if not self.busy or (front and only_behind):
+        if not self.busy:
             return frame
-        if front:
-            person = None
-        elif person is not None:
+        if not front and person is not None:
             if person.shape != frame.shape[:2]:
                 person = cv2.resize(person, (self.width, self.height), interpolation=cv2.INTER_LINEAR)
             frame = self._winter_light(frame, person)
         frame = np.ascontiguousarray(frame)
         weight = np.clip((self.level - self.rank) / self.share, 0.0, 1.0) * self.opacity
         shown = weight > 0.01
-        if only_behind:
-            shown[self.slices["near"]] = False
-        else:
-            shown &= self.front == front
         x = (self.x - MARGIN) * self.height
         y = (self.y - MARGIN) * self.height
         radius = self.radius * self.height
@@ -184,6 +177,10 @@ class Snow:
         def of(kind: str) -> np.ndarray:
             return np.flatnonzero(shown[self.slices[kind]]) + self.slices[kind].start
 
+        if front:
+            for index in of("near"):
+                self._stamp(frame, (_blob(),), x[index], y[index], radius[index], 0.0, 1.0, weight[index], None)
+            return frame
         for kind in ("far", "mid"):
             index = of(kind)
             self._dots(frame, x[index], y[index], radius[index], weight[index], person)
@@ -193,8 +190,6 @@ class Snow:
             face = math.cos(self.phase[index] * 2.0 + self.time * self.tumble[index])
             self._stamp(frame, _crystals()[index % 3], x[index], y[index], radius[index], turn,
                         0.62 + 0.38 * abs(face), weight[index], person)
-        for index in of("near"):
-            self._stamp(frame, (_blob(),), x[index], y[index], radius[index], 0.0, 1.0, weight[index], person)
         return frame
 
     def _winter_light(self, frame: np.ndarray, person: np.ndarray) -> np.ndarray:

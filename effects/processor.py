@@ -628,7 +628,7 @@ class Effects:
         # The far snow falls behind you and whatever you wear on your head.
         if settings.snow or self.snow.busy:
             self.snow.update(settings.snow_amount if settings.snow else 0.0, settings.snow_wind, dt, sensed.motion)
-            frame = self.snow.draw(frame, False, person, settings.snow_behind)
+            frame = self.snow.draw(frame, False, person)
 
         # 4. Anonymise late, so nothing drawn earlier can show through, then
         #    add the things that sit on top of the picture.
@@ -645,8 +645,8 @@ class Effects:
             self.triggers.star_color = settings.star_color
             self.triggers.update(lead, settings.triggers, dt, time_s, gestures, settings.storm_sensitivity)
             self.triggers.draw(frame, lead, time_s)
-        if self.snow.busy:
-            frame = self.snow.draw(frame, True, None, settings.snow_behind)
+        if self.snow.busy and not settings.snow_behind:
+            frame = self.snow.draw(frame, True)
 
         # 5. The grade, so stickers and backgrounds share the look.
         frame = self.grader.apply(frame, settings.look, settings.look_strength,
