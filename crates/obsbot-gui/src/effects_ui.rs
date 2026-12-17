@@ -716,25 +716,6 @@ fn stickers_tab(ui: &mut Ui, settings: &mut EffectSettings) {
             settings.stickers[index] = !settings.stickers[index];
         }
     });
-
-    caption(ui, "Snow");
-    switch_row(ui, "Let it snow", &mut settings.snow);
-    if settings.snow {
-        amount(
-            ui,
-            "Amount",
-            &mut settings.snow_amount,
-            0.0..=1.0,
-            SNOW_AMOUNT,
-        );
-        amount(ui, "Wind", &mut settings.snow_wind, -1.0..=1.0, SNOW_WIND);
-        switch_row(ui, "React to my movements", &mut settings.snow_react);
-        switch_row(ui, "Only behind me", &mut settings.snow_behind);
-        hint(
-            ui,
-            "Falls behind and in front of you. A bright wall is toned down so the flakes show.",
-        );
-    }
 }
 
 /// A grid where exactly one tile is selected; index 0 is "None".
@@ -1045,6 +1026,25 @@ fn scene_tab(
         }
         2 => background_library(ui, settings, library),
         _ => hint(ui, BACKGROUNDS[0].hint),
+    }
+
+    caption(ui, "Snow");
+    switch_row(ui, "Let it snow", &mut settings.snow);
+    if settings.snow {
+        amount(
+            ui,
+            "Amount",
+            &mut settings.snow_amount,
+            0.0..=1.0,
+            SNOW_AMOUNT,
+        );
+        amount(ui, "Wind", &mut settings.snow_wind, -1.0..=1.0, SNOW_WIND);
+        switch_row(ui, "React to my movements", &mut settings.snow_react);
+        switch_row(ui, "Only behind me", &mut settings.snow_behind);
+        hint(
+            ui,
+            "A few soft flakes pass in front of you, the rest fall behind. A bright wall is toned down so they show.",
+        );
     }
 
     caption(ui, "Framing");

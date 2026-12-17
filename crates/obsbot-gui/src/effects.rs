@@ -1197,9 +1197,6 @@ impl EffectSettings {
                 list.push((Active::Sticker(index), sticker.label.to_owned()));
             }
         }
-        if self.snow {
-            list.push((Active::Snow, "Snow".to_owned()));
-        }
         if self.distortion != 0 && self.distortion_strength > ON {
             list.push((
                 Active::Distortion,
@@ -1235,6 +1232,9 @@ impl EffectSettings {
                 Active::Backdrop,
                 format!("{} backdrop", BACKGROUNDS[self.background].label),
             ));
+        }
+        if self.snow {
+            list.push((Active::Snow, "Snow".to_owned()));
         }
         if self.autoframe_on {
             list.push((Active::AutoFrame, "Auto-framing".to_owned()));
@@ -1345,14 +1345,12 @@ impl EffectSettings {
                 self.blur = defaults.blur;
                 self.autoframe = defaults.autoframe;
                 self.faces = defaults.faces;
-            }
-            Group::Stickers => {
                 self.snow_amount = defaults.snow_amount;
                 self.snow_wind = defaults.snow_wind;
                 self.snow_react = defaults.snow_react;
                 self.snow_behind = defaults.snow_behind;
             }
-            Group::Lights | Group::Beauty => {}
+            Group::Lights | Group::Beauty | Group::Stickers => {}
         }
     }
 
@@ -1389,11 +1387,13 @@ fn group_of(active: Active) -> Group {
         Active::Look | Active::Lut | Active::Finish => Group::Looks,
         Active::AutoCorrect | Active::Lights => Group::Lights,
         Active::Beauty => Group::Beauty,
-        Active::Sticker(_) | Active::Snow => Group::Stickers,
+        Active::Sticker(_) => Group::Stickers,
         Active::Distortion | Active::FaceSwap | Active::Portrait => Group::Funny,
         Active::Trigger(_) => Group::Magic,
         Active::Paint | Active::Anonymise => Group::Paint,
-        Active::Backdrop | Active::AutoFrame | Active::Badge | Active::Logo => Group::Backdrop,
+        Active::Backdrop | Active::Snow | Active::AutoFrame | Active::Badge | Active::Logo => {
+            Group::Backdrop
+        }
     }
 }
 
@@ -2351,7 +2351,7 @@ mod tests {
     }
 
     #[test]
-    fn snow_is_a_sticker_tab_effect_that_needs_no_face() {
+    fn snow_is_a_scene_tab_effect_that_needs_no_face() {
         let mut settings = EffectSettings {
             snow: true,
             snow_amount: 1.0,
@@ -2359,9 +2359,9 @@ mod tests {
             snow_behind: true,
             ..EffectSettings::default()
         };
-        assert_eq!(settings.count(Group::Stickers), 1);
+        assert_eq!(settings.count(Group::Backdrop), 1);
         assert!(!settings.needs_face());
-        settings.reset(Group::Stickers);
+        settings.reset(Group::Backdrop);
         assert_eq!(settings, EffectSettings::default());
     }
 
