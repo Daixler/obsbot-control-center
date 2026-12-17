@@ -47,7 +47,11 @@ pub fn show(ui: &mut Ui, app: &mut AppSettings, effects: &mut EffectsController,
                 ui,
                 "Pick a work profile here and you never join a call with yesterday's effects.",
             );
-            switch_row(ui, "Switch effects on at start", &mut app.start_effects);
+            switch_row(
+                ui,
+                "Start the virtual camera with the app",
+                &mut app.start_effects,
+            );
             switch_row(
                 ui,
                 "Keep running when the window is closed",
@@ -109,13 +113,21 @@ pub fn show(ui: &mut Ui, app: &mut AppSettings, effects: &mut EffectsController,
                 );
                 switch_row(
                     ui,
-                    "Sleep the camera when nothing is watching",
+                    "Sleep the camera when nothing is using it",
                     &mut app.sleep_when_unused,
                 );
+                if app.sleep_when_unused {
+                    ui.add(
+                        egui::Slider::new(&mut app.sleep_idle_minutes, 1..=30)
+                            .text("minutes without touching this window"),
+                    );
+                }
                 hint(
                     ui,
-                    "“Watching” means this window is open or another app has the virtual camera \
-             open. The camera wakes again by itself — unless you put it to sleep yourself.",
+                    "The camera stays awake while another app has it or the virtual camera open, \
+             and for these minutes after you last clicked or typed in this window. With the \
+             window closed it sleeps after a few seconds. It wakes again by itself — unless \
+             you put it to sleep yourself.",
                 );
             },
         );

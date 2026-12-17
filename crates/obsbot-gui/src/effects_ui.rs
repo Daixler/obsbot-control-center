@@ -5,10 +5,11 @@ use crate::effects::{
     Active, BeautyPreset, Choice, EffectSettings, EffectsController, Group, ANONYMISE,
     ANONYMISE_STYLES, BACKGROUNDS, DISTORTIONS, EYE_COLORS, FIRST_GESTURE, IDEA, LIGHT_PRESETS,
     LIGHT_X, LIGHT_Y, LIP_COLORS, LOOKS, MAGIC_COLORS, PAINTS, QUESTIONS, RESOLUTIONS, RIM_COLORS,
-    STICKERS, STORM, TRIGGERS,
+    SNOW_AMOUNT, SNOW_WIND, STICKERS, STORM, TRIGGERS,
 };
 use crate::effects::{
-    BadgeDesign, Broadcast, Session, Swap, BADGE_COLORS, BADGE_LAYOUTS, BADGE_STYLES, MAX_FACES,
+    BadgeDesign, Broadcast, ModelState, Session, BADGE_COLORS, BADGE_LAYOUTS, BADGE_STYLES,
+    MAX_FACES,
 };
 use crate::fonts::FontList;
 use crate::luts::LutLibrary;
@@ -60,7 +61,8 @@ pub fn show(
     let backdrops = &mut effects.backdrops;
     let fonts = &mut effects.fonts;
     let swap_picker = &mut effects.swap_picker;
-    let swap = effects.status.map_or(Swap::Off, |status| status.swap);
+    let portrait_picker = &mut effects.portrait_picker;
+    let status = effects.status;
     let group = *tab;
     let mut reset = false;
     let resettable = settings.count(group) > 0;
@@ -78,7 +80,18 @@ pub fn show(
             Group::Lights => lights_tab(ui, settings),
             Group::Beauty => beauty_tab(ui, settings, session),
             Group::Stickers => stickers_tab(ui, settings),
-            Group::Funny => funny_tab(ui, settings, swap_picker, swap),
+            Group::Funny => funny_tab(
+                ui,
+                settings,
+                FunnyState {
+                    session,
+                    swap_picker,
+                    portrait_picker,
+                    swap: status.map_or(ModelState::Off, |status| status.swap),
+                    portrait: status.map_or(ModelState::Off, |status| status.portrait),
+                    portrait_fps: status.map_or(0.0, |status| status.portrait_fps),
+                },
+            ),
             Group::Magic => magic_tab(ui, settings),
             Group::Paint => paint_tab(ui, settings),
             Group::Backdrop => scene_tab(ui, settings, session, backdrops, fonts),
@@ -728,7 +741,17 @@ fn pick_one(ui: &mut Ui, choices: &[Choice], columns: usize, selected: &mut usiz
     });
 }
 
-fn funny_tab(ui: &mut Ui, settings: &mut EffectSettings, swap_picker: &mut FilePicker, swap: Swap) {
+/// What the Funny tab needs besides the settings.
+struct FunnyState<'a> {
+    session: &'a mut Session,
+    swap_picker: &'a mut FilePicker,
+    portrait_picker: &'a mut FilePicker,
+    swap: ModelState,
+    portrait: ModelState,
+    portrait_fps: f32,
+}
+
+fn funny_tab(ui: &mut Ui, settings: &mut EffectSettings, state: FunnyState) {
     hint(ui, "Bend your face out of shape.");
     pick_one(ui, &DISTORTIONS, 3, &mut settings.distortion);
     if settings.distortion != 0 {
@@ -742,43 +765,145 @@ fn funny_tab(ui: &mut Ui, settings: &mut EffectSettings, swap_picker: &mut FileP
     }
 
     caption(ui, "Face swap");
-    if paths::neural_dir().is_none() {
-        settings.face_swap = false;
+    if paths::has_face_swap() {
+        photo_row(
+            ui,
+            "Wear the face from a photo",
+            &mut settings.face_swap,
+            &mut settings.face_swap_source,
+            state.swap_picker,
+        );
+        if settings.face_swap {
+            model_message(ui, state.swap, settings.face_swap_source.trim().is_empty());
+        }
         hint(
             ui,
-            "Wear the face from a photo. Needs an optional download of several gigabytes \
-             and an NVIDIA or AMD graphics card:",
+            "Only use faces you have the right to use. The model is licensed for \
+             non-commercial use.",
         );
-        message(
-            ui,
-            "bash scripts/setup-face-swap.sh --accept-model-license",
-            TEXT_MUTED,
-        );
+    } else {
+        settings.face_swap = false;
+        if cfg!(windows) {
+            hint(
+                ui,
+                "Wear the face from a photo. Needs an optional download of about 800 MB; \
+                 it runs on any graphics card, faster on a strong one:",
+            );
+            message(
+                ui,
+                "scripts\\setup-face-swap.ps1 -AcceptModelLicense",
+                TEXT_MUTED,
+            );
+        } else {
+            hint(
+                ui,
+                "Wear the face from a photo. Needs an optional download of several gigabytes \
+                 and an NVIDIA or AMD graphics card:",
+            );
+            message(
+                ui,
+                "bash scripts/setup-face-swap.sh --accept-model-license",
+                TEXT_MUTED,
+            );
+        }
+    }
+
+    caption(ui, "Animated photo");
+    if !paths::has_animated_photo() {
+        settings.portrait = false;
+        if cfg!(windows) {
+            hint(
+                ui,
+                "Show a photo or painting that moves like you. Needs an optional download of \
+                 several gigabytes and an NVIDIA graphics card:",
+            );
+            message(ui, "scripts\\setup-animated-photo.ps1", TEXT_MUTED);
+        } else {
+            hint(
+                ui,
+                "Show a photo or painting that moves like you. Needs an optional download of \
+                 several gigabytes and an NVIDIA or AMD graphics card:",
+            );
+            message(ui, "bash scripts/setup-animated-photo.sh", TEXT_MUTED);
+        }
         return;
     }
-    if let Some(picked) = swap_picker.take() {
-        settings.face_swap_source = picked.display().to_string();
-        settings.face_swap = true;
+    photo_row(
+        ui,
+        "Show a photo that moves like you",
+        &mut settings.portrait,
+        &mut settings.portrait_source,
+        state.portrait_picker,
+    );
+    if settings.portrait {
+        model_message(
+            ui,
+            state.portrait,
+            settings.portrait_source.trim().is_empty(),
+        );
+        ui.checkbox(&mut settings.portrait_body, "Move the upper body too")
+            .on_hover_text(
+                "The person in the photo follows you when you lean, sway or move closer. \
+                 They move as one piece; arms do not move on their own.",
+            );
+        if state.portrait == ModelState::Ready {
+            ui.horizontal(|ui| {
+                if ui
+                    .button("Reset pose")
+                    .on_hover_text("Look straight ahead with a relaxed face, then click")
+                    .clicked()
+                {
+                    state.session.portrait_rest = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(1, |since| since.as_millis() as u64);
+                }
+                if state.portrait_fps > 0.0 {
+                    ui.label(
+                        RichText::new(format!("{:.0} pictures per second", state.portrait_fps))
+                            .size(11.0)
+                            .color(TEXT_MUTED),
+                    );
+                }
+            });
+        }
     }
-    switch_row(ui, "Wear the face from a photo", &mut settings.face_swap);
-    let source = settings.face_swap_source.trim();
+    hint(
+        ui,
+        "The photo replaces the camera picture; how you held your head when it started \
+         is its resting pose. Only use photos of people who agreed to it.",
+    );
+}
+
+/// The switch of an effect that works from a photo, with its chooser.
+fn photo_row(
+    ui: &mut Ui,
+    label: &str,
+    on: &mut bool,
+    source: &mut String,
+    picker: &mut FilePicker,
+) {
+    if let Some(picked) = picker.take() {
+        *source = picked.display().to_string();
+        *on = true;
+    }
+    switch_row(ui, label, on);
     ui.horizontal(|ui| {
         if FilePicker::available() {
-            let busy = swap_picker.busy();
+            let busy = picker.busy();
             let label = if busy {
                 "Choosing…"
             } else {
                 "Choose photo…"
             };
             if ui.add_enabled(!busy, egui::Button::new(label)).clicked() {
-                swap_picker.open(
+                picker.open(
                     "Choose a photo with one clearly visible face",
                     "Pictures",
                     &["*.jpg", "*.jpeg", "*.png", "*.JPG", "*.PNG"],
                 );
             }
         }
-        let name = Path::new(source)
+        let name = Path::new(source.trim())
             .file_name()
             .map(|name| name.to_string_lossy().into_owned());
         ui.label(
@@ -789,32 +914,27 @@ fn funny_tab(ui: &mut Ui, settings: &mut EffectSettings, swap_picker: &mut FileP
     });
     if !FilePicker::available() {
         ui.add(
-            egui::TextEdit::singleline(&mut settings.face_swap_source)
+            egui::TextEdit::singleline(source)
                 .hint_text("Path of a photo")
                 .desired_width(f32::INFINITY),
         );
     }
-    if settings.face_swap {
-        match swap {
-            Swap::Loading => hint(ui, "Loading the face model…"),
-            Swap::NoPhoto if settings.face_swap_source.trim().is_empty() => {
-                message(ui, "Choose a photo to take the face from.", WARNING)
-            }
-            Swap::NoPhoto => message(ui, "No face was found in that photo.", WARNING),
-            Swap::Failed => message(
-                ui,
-                "The face model could not run on this graphics card. \
-                 Switch effects off and on to try again.",
-                WARNING,
-            ),
-            Swap::Missing | Swap::Off | Swap::Ready => {}
-        }
+}
+
+/// What is keeping a GPU effect from showing, if anything.
+fn model_message(ui: &mut Ui, state: ModelState, no_photo_chosen: bool) {
+    match state {
+        ModelState::Loading => hint(ui, "Loading the model…"),
+        ModelState::NoPhoto if no_photo_chosen => message(ui, "Choose a photo first.", WARNING),
+        ModelState::NoPhoto => message(ui, "No face was found in that photo.", WARNING),
+        ModelState::Failed => message(
+            ui,
+            "The model could not run on this graphics card. \
+             Switch effects off and on to try again.",
+            WARNING,
+        ),
+        ModelState::Missing | ModelState::Off | ModelState::Ready => {}
     }
-    hint(
-        ui,
-        "Only use faces you have the right to use. The model is licensed for \
-         non-commercial use.",
-    );
 }
 
 fn paint_tab(ui: &mut Ui, settings: &mut EffectSettings) {
@@ -940,6 +1060,25 @@ fn scene_tab(
         _ => hint(ui, BACKGROUNDS[0].hint),
     }
 
+    caption(ui, "Snow");
+    switch_row(ui, "Let it snow", &mut settings.snow);
+    if settings.snow {
+        amount(
+            ui,
+            "Amount",
+            &mut settings.snow_amount,
+            0.0..=1.0,
+            SNOW_AMOUNT,
+        );
+        amount(ui, "Wind", &mut settings.snow_wind, -1.0..=1.0, SNOW_WIND);
+        switch_row(ui, "React to my movements", &mut settings.snow_react);
+        switch_row(ui, "Only behind me", &mut settings.snow_behind);
+        hint(
+            ui,
+            "A few soft flakes pass in front of you, the rest fall behind. A bright wall is toned down so they show.",
+        );
+    }
+
     caption(ui, "Framing");
     switch_row(
         ui,
@@ -983,6 +1122,30 @@ fn scene_tab(
             .char_limit(80)
             .desired_width(f32::INFINITY),
     );
+    ui.add(
+        egui::TextEdit::singleline(&mut session.badge_company)
+            .hint_text("Company (optional)")
+            .char_limit(60)
+            .desired_width(f32::INFINITY),
+    );
+    let mut when = usize::from(session.badge_intro);
+    let labels = ["Always".to_owned(), "When a call starts".to_owned()];
+    if segmented(ui, &labels, &mut when) {
+        session.badge_intro = when == 1;
+        // Show at once what was just chosen.
+        session.badge_cue += 1;
+    }
+    if session.badge_intro {
+        ui.add(egui::Slider::new(&mut session.badge_seconds, 5..=60).text("seconds"));
+        if settings.badge && ui.button("Show it now").clicked() {
+            session.badge_cue += 1;
+        }
+        hint(
+            ui,
+            "Slides in when an app opens the virtual camera. Waiting in a lobby counts as \
+             the start: use “Show it now” or obsbotctl app badge once you are in.",
+        );
+    }
     ui.collapsing(RichText::new("Badge design").color(TEXT_MUTED), |ui| {
         badge_design(ui, &mut session.badge_design, fonts);
     });
@@ -1201,6 +1364,7 @@ mod tests {
         busy.autoframe_on = true;
         busy.faces = 2;
         busy.badge = true;
+        busy.snow = true;
         busy.logo = true;
         busy.lut = crate::paths::bundled("luts")
             .join("Moonlight.cube")

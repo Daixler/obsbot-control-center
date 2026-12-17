@@ -10,7 +10,7 @@ This repository is a Rust 2021 workspace. `crates/obsbot-core/` contains device 
 - `cargo build --release` produces `target/release/obsbotctl` and `target/release/obsbot-control-center`.
 - `cargo run -p obsbot-cli -- status` runs the CLI against a connected camera.
 - `cargo run -p obsbot-gui` launches the native GUI.
-- `bash scripts/install.sh` installs a release for the current user; `--skip-runtime` skips the Python environment and `--skip-virtual-camera` skips the only step that needs sudo. `bash scripts/setup-face-swap.sh` adds the optional GPU runtime for the face swap.
+- `bash scripts/install.sh` installs a release for the current user; `--skip-runtime` skips the Python environment and `--skip-virtual-camera` skips the only step that needs sudo. `bash scripts/setup-animated-photo.sh` adds the optional GPU runtime for the animated photo; `bash scripts/setup-face-swap.sh` adds the optional GPU runtime for the face swap.
 - `cargo test --workspace` runs all unit and documentation tests.
 - `cargo fmt --all -- --check` verifies formatting; `cargo clippy --workspace -- -D warnings` rejects lint warnings.
 

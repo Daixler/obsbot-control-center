@@ -8,8 +8,6 @@ keeps the worker running when the runtime is missing, still loading or fails.
 from __future__ import annotations
 
 import os
-import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
@@ -18,6 +16,7 @@ import cv2
 import numpy as np
 
 from landmarks import FACE_OVAL, Face
+from neural import Helper, photo_landmarks
 
 SOURCE = 112
 TARGET = 128
@@ -76,13 +75,6 @@ def paste(frame: np.ndarray, swapped: np.ndarray, matrix: np.ndarray, pts: np.nd
     region[:] = (face * alpha + region * (1.0 - alpha)).astype(np.uint8)
 
 
-def venv_python(venv: Path) -> Path:
-    """The interpreter of a virtual environment."""
-    if sys.platform == "win32":
-        return venv / "Scripts" / "python.exe"
-    return venv / "bin" / "python"
-
-
 class FaceSwap:
     """States: `off`, `missing` (no runtime), `loading`, `no-photo`, `ready`, `failed`.
 
@@ -101,66 +93,50 @@ class FaceSwap:
     def __init__(self, neural_dir: Path | None, landmark_model: Path | None = None):
         self.dir = neural_dir
         self.landmark_model = landmark_model
-        self.process: subprocess.Popen | None = None
-        self.loaded = threading.Event()
+        self.helper = Helper(neural_dir, "swap_server.py", [str(neural_dir / "models")] if neural_dir else [])
         self.failed = False
         self.source_path = ""
         self.source_sent = False
         self.state = "off"
         # Shared with the model thread, guarded by `lock`.
         self.lock = threading.Condition()
-        self.job: np.ndarray | None = None
+        self.job: bytes | None = None
         self.busy = False
         self.broken = False
         self.finished = 0
         self.result: np.ndarray | None = None
+        # Counts helper starts, so a thread can tell its helper has been replaced.
+        self.generation = 0
 
     @property
     def installed(self) -> bool:
-        return (self.dir is not None and venv_python(self.dir / "venv").is_file()
+        return (self.dir is not None and self.helper.python.is_file()
                 and all((self.dir / "models" / name).is_file() for name in MODELS))
 
-    def _environment(self) -> dict[str, str]:
-        env = dict(os.environ)
-        try:
-            for line in (self.dir / "env").read_text(encoding="utf-8").splitlines():
-                key, separator, value = line.partition("=")
-                if separator and key.strip():
-                    env[key.strip()] = value.strip()
-        except OSError:
-            pass
-        return env
-
     def _start(self) -> None:
-        server = Path(__file__).with_name("swap_server.py")
-        self.loaded.clear()
         self.source_sent = False
-        process = subprocess.Popen(
-            [str(venv_python(self.dir / "venv")), str(server), str(self.dir / "models")],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=sys.stderr, env=self._environment())
+        self.helper.start()
         with self.lock:
-            self.process = process
+            self.generation += 1
             self.job = None
             self.busy = False
             self.broken = False
             self.result = None
-        threading.Thread(target=self._serve, args=(process,), daemon=True).start()
+            generation = self.generation
+        threading.Thread(target=self._serve, args=(generation,), daemon=True).start()
 
-    def _serve(self, process: subprocess.Popen) -> None:
+    def _serve(self, generation: int) -> None:
         """The model thread: swap whichever crop is waiting, until closed."""
-        if process.stdout.read(1) != b"R":
-            return
-        self.loaded.set()
         while True:
             with self.lock:
-                while self.job is None and self.process is process:
+                while self.job is None and self.generation == generation:
                     self.lock.wait(0.5)
-                if self.process is not process:
+                if self.generation != generation:
                     return
                 crop, self.job = self.job, None
                 self.busy = True
             began = time.monotonic()
-            reply = self._ask(process, b"F", crop, TARGET * TARGET * 3)
+            reply = self.helper.ask(b"F", crop, TARGET * TARGET * 3)
             took = time.monotonic() - began
             if took > self.BUDGET_S:
                 # A graphics card this slow shares its power with the processor,
@@ -168,6 +144,8 @@ class FaceSwap:
                 time.sleep(took * self.REST)
             with self.lock:
                 self.busy = False
+                if self.generation != generation:
+                    return
                 if reply is None:
                     self.broken = True
                 else:
@@ -179,38 +157,13 @@ class FaceSwap:
 
     def close(self) -> None:
         with self.lock:
-            process, self.process = self.process, None
+            # Retires the model thread.
+            self.generation += 1
             self.job = None
             self.result = None
             self.lock.notify_all()
-        if process is not None:
-            try:
-                process.stdin.close()
-                process.terminate()
-            except OSError:
-                pass
-        self.loaded.clear()
+        self.helper.close()
         self.source_sent = False
-
-    @staticmethod
-    def _read(process: subprocess.Popen, count: int) -> bytes | None:
-        data = bytearray()
-        while len(data) < count:
-            chunk = process.stdout.read(count - len(data))
-            if not chunk:
-                return None
-            data.extend(chunk)
-        return bytes(data)
-
-    def _ask(self, process: subprocess.Popen, op: bytes, pixels: np.ndarray, reply: int) -> bytes | None:
-        try:
-            process.stdin.write(op + pixels.tobytes())
-            process.stdin.flush()
-            if self._read(process, 1) != b"K":
-                return None
-            return self._read(process, reply) if reply else b""
-        except (OSError, ValueError):
-            return None
 
     def _send_source(self, crop: np.ndarray) -> bool:
         """Give the model a new identity, between two swaps."""
@@ -220,34 +173,31 @@ class FaceSwap:
                 self.lock.wait(0.5)
             # Faces swapped so far wear the old identity.
             self.result = None
-            return self.process is not None and self._ask(self.process, b"S", crop, 0) is not None
+            return self.helper.ask(b"S", crop.tobytes()) is not None
 
     def _source_crop(self, path: str) -> np.ndarray | None:
         """The identity photo's face, aligned for the identity model (RGB)."""
         image = cv2.imread(path, cv2.IMREAD_COLOR)
-        if image is None or self.landmark_model is None:
+        if image is None:
             return None
-        import mediapipe as mp
-        options = mp.tasks.vision.FaceLandmarkerOptions(
-            base_options=mp.tasks.BaseOptions(model_asset_path=str(self.landmark_model)), num_faces=1)
-        with mp.tasks.vision.FaceLandmarker.create_from_options(options) as detector:
-            found = detector.detect(mp.Image(
-                image_format=mp.ImageFormat.SRGB,
-                data=np.ascontiguousarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))))
-        if not found.face_landmarks:
+        pts = photo_landmarks(image, self.landmark_model)
+        if pts is None:
             return None
-        scale = np.array([image.shape[1], image.shape[0]], np.float32)
-        pts = np.array([(p.x, p.y) for p in found.face_landmarks[0]], np.float32) * scale
         matrix = alignment(pts, SOURCE)
         if matrix is None:
             return None
         crop = cv2.warpAffine(image, matrix, (SOURCE, SOURCE), flags=cv2.INTER_AREA)
         return np.ascontiguousarray(crop[:, :, ::-1])
 
+    def _fail(self) -> None:
+        self.close()
+        self.failed = True
+        self.state = "failed"
+
     def apply(self, frame: np.ndarray, face: Face | None, enabled: bool, source: str) -> None:
         """Swap the face in `frame` in place when everything needed is there."""
         if not enabled:
-            if self.process is not None:
+            if self.helper.running:
                 self.close()
             self.failed = False
             self.state = "off"
@@ -258,14 +208,12 @@ class FaceSwap:
         if self.failed:
             self.state = "failed"
             return
-        if self.process is None:
+        if not self.helper.running:
             self._start()
-        if self.process.poll() is not None or self.broken:
-            self.close()
-            self.failed = True
-            self.state = "failed"
+        if self.helper.died or self.broken:
+            self._fail()
             return
-        if not self.loaded.is_set():
+        if not self.helper.loaded.is_set():
             self.state = "loading"
             return
         if source != self.source_path or not self.source_sent:
@@ -285,7 +233,7 @@ class FaceSwap:
         with self.lock:
             if not self.busy and self.job is None:
                 # The model is free: hand it this frame and give it a moment.
-                self.job = np.ascontiguousarray(crop[:, :, ::-1])
+                self.job = np.ascontiguousarray(crop[:, :, ::-1]).tobytes()
                 self.lock.notify_all()
                 before = self.finished
                 deadline = time.monotonic() + self.BUDGET_S

@@ -78,17 +78,31 @@ pub fn has_hand_model() -> bool {
     models_dir().is_some_and(|dir| dir.join("hand_landmarker.task").is_file())
 }
 
-/// The optional runtime for the face swap (`scripts/setup-face-swap.sh`), if
-/// it is installed completely.
+/// The optional runtime the GPU effects share (set up by
+/// `scripts/setup-face-swap.sh` or `scripts/setup-animated-photo.sh`).
 pub fn neural_dir() -> Option<PathBuf> {
-    // The checkout's copy is what the Windows set-up script makes.
+    // The checkout's copy is what the Windows set-up scripts make.
     [data_dir().join("neural"), checkout().join(".face-swap")]
         .into_iter()
-        .find(|dir| {
-            venv_python(dir.join("venv")).is_file()
-                && dir.join("models/inswapper_128.onnx").is_file()
-                && dir.join("models/w600k_r50.onnx").is_file()
-        })
+        .find(|dir| venv_python(dir.join("venv")).is_file())
+}
+
+/// Whether the face swap's models are installed.
+pub fn has_face_swap() -> bool {
+    neural_dir().is_some_and(|dir| {
+        dir.join("models/inswapper_128.onnx").is_file()
+            && dir.join("models/w600k_r50.onnx").is_file()
+    })
+}
+
+/// Whether the animated photo's model is installed.
+pub fn has_animated_photo() -> bool {
+    neural_dir().is_some_and(|dir| {
+        dir.join("liveportrait/src/modules").is_dir()
+            && dir
+                .join("models/liveportrait/spade_generator.pth")
+                .is_file()
+    })
 }
 
 /// A bundled resource folder (`luts`, `backgrounds`); may not exist.

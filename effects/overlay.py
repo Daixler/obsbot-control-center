@@ -176,16 +176,53 @@ def _badge(name: str, title: str, frame_height: int, design: BadgeDesign) -> np.
     return _premultiplied(image)
 
 
-def draw_badge(frame: np.ndarray, name: str, title: str, design: BadgeDesign = BadgeDesign()) -> None:
-    if not name.strip() and not title.strip():
+class BadgeTimer:
+    """When the name badge is on screen, and how far it has slid in."""
+
+    # Seconds to slide in or out.
+    SLIDE = 0.6
+
+    def __init__(self):
+        self.shown = 0.0
+        self.remaining = 0.0
+        self.cue: str | None = None
+
+    def step(self, on: bool, when: str, seconds: float, cue: str, dt: float) -> float:
+        """How much of the badge to show, 0..1. With `when` at "intro" it stays
+        for `seconds` after each change of `cue`, otherwise for as long as it is on."""
+        if self.cue is not None and cue != self.cue:
+            self.remaining = seconds + self.SLIDE
+        self.cue = cue
+        self.remaining = max(0.0, self.remaining - dt)
+        visible = on and (when != "intro" or self.remaining > 0.0)
+        step = dt / self.SLIDE
+        self.shown = min(1.0, self.shown + step) if visible else max(0.0, self.shown - step)
+        return self.shown
+
+
+def badge_lines(name: str, title: str, company: str) -> tuple[str, str]:
+    """The badge's two lines: the name, then title and company."""
+    return name.strip()[:60], "  ·  ".join(part for part in (title.strip()[:80], company.strip()[:60]) if part)
+
+
+def draw_badge(frame: np.ndarray, name: str, title: str, design: BadgeDesign = BadgeDesign(),
+               shown: float = 1.0) -> None:
+    """`shown` below 1 is a badge on its way in from, or out to, the nearest edge."""
+    if shown <= 0.0 or not (name or title):
         return
     height, width = frame.shape[:2]
-    layer = _badge(name.strip()[:60], title.strip()[:80], height, design)
+    layer = _badge(name, title, height, design)
     margin = round(height * (0.015 + 0.14 * design.margin))
     vertical, _, horizontal = design.position.partition("-")
     x = {"left": margin, "center": (width - layer.shape[1]) // 2}.get(horizontal, width - layer.shape[1] - margin)
     y = margin if vertical == "top" else height - layer.shape[0] - margin
-    paste(frame, layer, x, y)
+    eased = 1.0 - (1.0 - min(1.0, shown)) ** 3
+    away = 1.0 - eased
+    if horizontal == "center":
+        y += round((-1 if vertical == "top" else 1) * away * (margin + layer.shape[0]))
+    else:
+        x += round((-1 if horizontal == "left" else 1) * away * (margin + layer.shape[1]) * 0.6)
+    paste(frame, layer, x, y, eased)
 
 
 @cache

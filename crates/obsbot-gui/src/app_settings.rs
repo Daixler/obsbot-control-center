@@ -16,8 +16,10 @@ pub struct AppSettings {
     pub restore_camera: bool,
     /// Put the camera to sleep while the screen is locked.
     pub sleep_on_lock: bool,
-    /// Put the camera to sleep when neither this window nor another app is watching.
+    /// Put the camera to sleep when no other app uses it and this window is
+    /// closed or was left alone for `sleep_idle_minutes`.
     pub sleep_when_unused: bool,
+    pub sleep_idle_minutes: u32,
     /// Show only the controls, without the live preview.
     pub compact: bool,
     /// Name of the webcam the effects read (Windows); empty takes the first.
@@ -26,6 +28,9 @@ pub struct AppSettings {
 }
 
 impl AppSettings {
+    /// Minutes the open window may be left alone before the camera sleeps.
+    pub const IDLE_MINUTES: u32 = 3;
+
     pub fn load() -> Self {
         Self::from_file(config_dir().join("app.conf"))
     }
@@ -48,6 +53,11 @@ impl AppSettings {
             restore_camera: flag(&values, "restore_camera", true),
             sleep_on_lock: flag(&values, "sleep_on_lock", false),
             sleep_when_unused: flag(&values, "sleep_when_unused", false),
+            sleep_idle_minutes: values
+                .get("sleep_idle_minutes")
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(Self::IDLE_MINUTES)
+                .clamp(1, 60),
             compact: flag(&values, "compact", false),
             camera: values
                 .get("camera")
@@ -60,13 +70,14 @@ impl AppSettings {
     pub fn save(&self) -> std::io::Result<()> {
         let text = format!(
             "startup_profile={}\nstart_effects={}\nkeep_running={}\nrestore_camera={}\n\
-             sleep_on_lock={}\nsleep_when_unused={}\ncompact={}\ncamera={}\n",
+             sleep_on_lock={}\nsleep_when_unused={}\nsleep_idle_minutes={}\ncompact={}\ncamera={}\n",
             one_line(&self.startup_profile),
             self.start_effects,
             self.keep_running,
             self.restore_camera,
             self.sleep_on_lock,
             self.sleep_when_unused,
+            self.sleep_idle_minutes,
             self.compact,
             one_line(&self.camera),
         );
@@ -224,9 +235,11 @@ mod tests {
             cfg!(any(target_os = "linux", windows))
         );
         assert!(settings.startup_profile.is_empty());
+        assert_eq!(settings.sleep_idle_minutes, AppSettings::IDLE_MINUTES);
         settings.startup_profile = "Meeting".into();
         settings.keep_running = false;
         settings.sleep_on_lock = true;
+        settings.sleep_idle_minutes = 7;
         settings.restore_camera = false;
         settings.save().unwrap();
         assert_eq!(AppSettings::from_file(path.clone()), settings);

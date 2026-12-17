@@ -309,6 +309,8 @@ struct Core {
     monitor: Monitor,
     auto_sleep: AutoSleep,
     watching_virtual_camera: bool,
+    /// When the window was last clicked or typed in, or a command arrived.
+    last_activity: Instant,
     commands: Receiver<Command>,
     tray: Option<TrayIcon>,
     status: Arc<Mutex<ipc::Shared>>,
@@ -365,6 +367,7 @@ impl Core {
             monitor: Monitor::start(),
             auto_sleep: AutoSleep::default(),
             watching_virtual_camera: false,
+            last_activity: Instant::now(),
             commands,
             tray,
             status,
@@ -386,7 +389,9 @@ impl Core {
         }
         core.set_window_open(window_open);
 
-        // Start-up profile, then effects if asked for.
+        // Start-up profile, then the virtual camera if asked for. It starts
+        // even with no effect switched on, so that apps reading it get a
+        // picture again after the control center was restarted.
         let input = core.input();
         core.last_input.clone_from(&input);
         if !core.app.startup_profile.is_empty() {
@@ -397,7 +402,7 @@ impl Core {
                 let _ = core.effects.save();
             }
         }
-        if core.app.start_effects && !core.effects.enabled && core.effects.wants_worker() {
+        if core.app.start_effects && !core.effects.enabled {
             if let Some(input) = &input {
                 let _ = core.effects.start(input, &mut core.preview);
             }
@@ -584,6 +589,7 @@ impl Core {
 
     fn set_window_open(&mut self, open: bool) {
         self.window_open = open;
+        self.last_activity = Instant::now();
         self.sync_preview();
         // Where the worker also draws the plain preview it starts with the
         // window, and only then: a start in the tray leaves the camera off.
@@ -618,15 +624,20 @@ impl Core {
         }
 
         // Reconnect / periodic status poll.
-        if self.dev.is_none() && self.last_poll.elapsed() > Duration::from_secs(2) {
-            self.dev = Device::discover().ok();
-            self.last_poll = Instant::now();
-            if self.dev.is_some() {
-                self.error = None;
-                self.connected();
-                if std::mem::take(&mut self.resume_effects) {
-                    if let Some(input) = self.input() {
-                        let _ = self.effects.start(&input, &mut self.preview);
+        if self.dev.is_none() {
+            if self.last_poll.elapsed() > Duration::from_secs(2) {
+                self.dev = Device::discover().ok();
+                self.last_poll = Instant::now();
+                if self.dev.is_some() {
+                    self.error = None;
+                    self.connected();
+                    // The camera may be back under another device node, and a
+                    // worker that outlived it still waits for the old one.
+                    let resume = std::mem::take(&mut self.resume_effects);
+                    if resume || self.effects.enabled {
+                        if let Some(input) = self.input() {
+                            let _ = self.effects.start(&input, &mut self.preview);
+                        }
                     }
                 }
             }
@@ -650,12 +661,17 @@ impl Core {
             });
         }
         let session = self.monitor.session();
-        self.effects.viewers = if self.effects.publishing {
+        self.effects.set_viewers(if self.effects.publishing {
             session.viewers
         } else {
             0
-        };
-        let in_use = self.window_open || session.viewers > 0;
+        });
+        self.monitor.watch_camera(self.input());
+        // In use: another program has the picture or the camera itself open,
+        // or someone worked in this window a moment ago.
+        let idle_limit = Duration::from_secs(u64::from(self.app.sleep_idle_minutes) * 60);
+        let attended = self.window_open && self.last_activity.elapsed() < idle_limit;
+        let in_use = attended || session.viewers > 0 || session.camera_users > 0;
         if self.dev.is_some() {
             let action = self.auto_sleep.step(
                 dt,
@@ -734,6 +750,7 @@ impl Core {
 
     /// Carry out a command from the tray or the command line.
     fn handle(&mut self, command: Command) {
+        self.last_activity = Instant::now();
         let input = self.input();
         let input = input.as_deref();
         match command {
@@ -770,6 +787,7 @@ impl Core {
                 let sleep = switch.apply(self.state.sleeping);
                 self.set_sleep(sleep);
             }
+            Command::Badge => self.effects.introduce(input, &mut self.preview),
             Command::Position(name) => {
                 let wanted = name.trim().to_lowercase();
                 let found = self
@@ -939,6 +957,7 @@ impl eframe::App for App {
             let (size, min_size) = window_sizes(core.app.compact);
             ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(min_size.into()));
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size.into()));
+            refit_popped_out_window();
         }
         core.ui(ctx);
     }
@@ -946,6 +965,22 @@ impl eframe::App for App {
 
 impl Core {
     fn ui(&mut self, ctx: &egui::Context) {
+        // Clicks, keys and scrolling count as using the window; merely moving
+        // the pointer across it does not.
+        let touched = ctx.input(|input| {
+            input.pointer.any_down()
+                || input.events.iter().any(|event| {
+                    matches!(
+                        event,
+                        egui::Event::Key { .. }
+                            | egui::Event::Text(_)
+                            | egui::Event::MouseWheel { .. }
+                    )
+                })
+        });
+        if touched {
+            self.last_activity = Instant::now();
+        }
         // Ctrl+1 … Ctrl+9 switch effect profiles from anywhere in the window.
         const DIGITS: [egui::Key; profiles::SHORTCUTS] = [
             egui::Key::Num1,
@@ -978,7 +1013,8 @@ impl Core {
                 )
                 .show(ctx, |ui| {
                     // Fill a narrow window; stay readable in a wide tile.
-                    ui.set_max_width(COMPACT_MAX_WIDTH);
+                    // egui would widen the column if this were more than fits.
+                    ui.set_max_width(ui.available_width().min(COMPACT_MAX_WIDTH));
                     self.side_ui(ui);
                 });
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
@@ -1061,6 +1097,22 @@ impl Core {
 /// grows when the window is larger.
 const COMPACT_WIDTH: f32 = 380.0;
 const COMPACT_MAX_WIDTH: f32 = 560.0;
+
+/// A popped-out window on Omarchy is a band along the edge of the screen or
+/// centred, depending on the layout. An app cannot place its own window on
+/// Wayland, so the helper installed next to it does; without it nothing happens.
+fn refit_popped_out_window() {
+    let Some(helper) = std::env::current_exe()
+        .ok()
+        .map(|program| program.with_file_name("obsbot-pop-window"))
+        .filter(|helper| helper.exists())
+    else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new(helper).arg("--refresh").status();
+    });
+}
 
 /// Window size and minimum size for the full and the compact layout.
 fn window_sizes(compact: bool) -> ([f32; 2], [f32; 2]) {
@@ -1239,6 +1291,31 @@ impl Core {
                             .color(TEXT_MUTED),
                         );
                     });
+                    // Privacy mode sits here so it is one click away on every panel.
+                    if connected {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let sleeping = self.state.sleeping;
+                            let button = if sleeping {
+                                egui::Button::new(
+                                    RichText::new("▶  Wake camera")
+                                        .strong()
+                                        .color(Color32::from_rgb(40, 26, 8)),
+                                )
+                                .fill(WARNING)
+                            } else {
+                                egui::Button::new(RichText::new("🔒  Enter privacy mode").strong())
+                                    .stroke(Stroke::new(1.0_f32, ACCENT))
+                            };
+                            let tip = if sleeping {
+                                "Privacy mode is active: the camera is asleep"
+                            } else {
+                                "Put the camera to sleep"
+                            };
+                            if ui.add(button).on_hover_text(tip).clicked() {
+                                self.set_sleep(!sleeping);
+                            }
+                        });
+                    }
                 });
             });
 
@@ -1309,26 +1386,6 @@ impl Core {
                 });
             ui.add_space(10.0);
         }
-
-        let sleeping = self.state.sleeping;
-        if ui
-            .add_sized(
-                [ui.available_width(), 38.0],
-                egui::Button::new(
-                    RichText::new(if sleeping {
-                        "▶  Wake camera"
-                    } else {
-                        "🔒  Enter privacy mode"
-                    })
-                    .strong(),
-                )
-                .selected(sleeping),
-            )
-            .clicked()
-        {
-            self.set_sleep(!sleeping);
-        }
-        ui.add_space(10.0);
 
         section(ui, "🎬", "Gimbal", |ui| {
             ui.columns(3, |cols| {
